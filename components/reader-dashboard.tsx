@@ -32,51 +32,53 @@ function HeroCard({
   return (
     <section
       aria-label="Livro em destaque"
-      className="relative overflow-hidden rounded-[20px] shadow-xl transition-colors duration-500"
+      className="relative overflow-hidden rounded-[16px] border border-[#252d35] shadow-xl transition-colors duration-500 sm:rounded-[20px] sm:border-transparent"
       style={{ backgroundColor: book.accentColor || '#121922' }}
     >
       {/* Dark gradient & backdrop blur overlay for crisp text contrast */}
       <div className="pointer-events-none absolute inset-0 backdrop-blur-[7.5px] bg-gradient-to-b from-[rgba(12,12,12,0.5)] via-[rgba(16,15,15,0.5)] to-[rgba(58,58,58,0.5)]" />
 
-      <div className="relative z-10 flex flex-col gap-6 p-6 sm:flex-row sm:items-center sm:justify-between sm:gap-10 sm:p-8 lg:px-11 lg:py-9">
-        <div className="min-w-0 flex-1 space-y-5">
-          <div className="flex items-center gap-2 text-xs font-medium text-[#f4f1eb]/90">
-            <span className="size-2 rounded-full bg-[#e09f4c]" />
+      <div className="relative z-10 flex flex-col-reverse gap-7 px-6 pb-7 pt-9 sm:flex-row sm:items-center sm:justify-between sm:gap-10 sm:p-8 lg:px-11 lg:py-9">
+        <div className="min-w-0 flex-1 space-y-4 sm:space-y-5">
+          <div className="flex items-center gap-2 text-xs font-normal text-[#f8f8f8] sm:font-medium sm:text-[#f4f1eb]/90">
+            <span className="size-1.5 rounded-full bg-[#f8f8f8] sm:size-2 sm:bg-[#e09f4c]" />
             <span>Continuando de onde parou</span>
           </div>
 
-          <h2 className="font-brand text-xl font-semibold leading-tight tracking-tight text-[#f4f1eb] sm:text-[35px] [overflow-wrap:anywhere]">
+          <h2 className="font-brand text-[28px] font-semibold leading-[36px] tracking-tight text-[#f4f1eb] sm:text-[35px] sm:leading-tight [overflow-wrap:anywhere]">
             {book.name}
           </h2>
 
           <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs sm:text-sm text-[#f4f1eb]/85">
-              {book.currentTime > 0 && (
-                <span className="inline-flex items-center gap-1.5">
-                  <BookOpen className="size-4 text-[#e09f4c]" />
-                  <span>{formatPosition(book.currentTime)}</span>
-                </span>
-              )}
-              {book.currentTime > 0 && book.durationSeconds && (
-                <span className="text-[#f4f1eb]/35">|</span>
-              )}
-              {book.durationSeconds && (
-                <span className="inline-flex items-center gap-1.5">
-                  <Headphones className="size-4 text-[#e09f4c]" />
-                  <span>{formatDuration(book.durationSeconds)}</span>
-                </span>
-              )}
+            <div className="flex flex-col items-start gap-1.5 text-xs text-[#f8f8f8] sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:text-sm sm:text-[#f4f1eb]/85">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:gap-x-3">
+                {book.currentTime > 0 && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpen className="size-3.5 text-[#e09f4c] sm:size-4" />
+                    <span>{formatPosition(book.currentTime)}</span>
+                  </span>
+                )}
+                {book.currentTime > 0 && book.durationSeconds && (
+                  <span className="text-[#f4f1eb]/35">·</span>
+                )}
+                {book.durationSeconds && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Headphones className="size-3.5 text-[#e09f4c] sm:size-4" />
+                    <span>{formatDuration(book.durationSeconds)}</span>
+                  </span>
+                )}
+              </div>
               {book.progressPercent !== null && (
-                <span className="font-semibold text-[#e09f4c]">
+                <span className="font-medium text-[#e09f4c] sm:font-semibold">
                   {book.progressPercent}% concluído
                 </span>
               )}
             </div>
 
             {book.progressPercent !== null && (
-              <div className="relative h-[5px] max-w-md overflow-hidden rounded-full bg-[#252d35]">
+              <div className="relative h-1 w-full overflow-hidden rounded-[2px] bg-[#252d35] sm:h-[5px] sm:max-w-md sm:rounded-full">
                 <div
-                  className="h-full rounded-full bg-[#e09f4c] transition-all duration-500 ease-out"
+                  className="h-full rounded-[2px] bg-[#e09f4c] transition-all duration-500 ease-out sm:rounded-full"
                   style={{ width: `${Math.max(3, book.progressPercent)}%` }}
                 />
               </div>
@@ -86,17 +88,17 @@ function HeroCard({
           <div className="pt-1">
             <button
               onClick={() => onOpen(book.id)}
-              className="inline-flex items-center gap-2.5 rounded-[10px] bg-[#e09f4c] px-5 py-3 text-sm font-semibold text-[#060707] shadow-md transition-all duration-200 hover:bg-[#e09f4c]/90 hover:shadow-lg active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e09f4c]"
+              className="inline-flex h-[44px] w-full items-center justify-center gap-2.5 rounded-[10px] bg-[#e09f4c] px-5 text-[13px] font-medium text-[#0b1015] shadow-md transition-all duration-200 hover:bg-[#e09f4c]/90 hover:shadow-lg active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e09f4c] sm:h-auto sm:w-auto sm:py-3 sm:text-sm sm:font-semibold sm:text-[#060707]"
             >
-              <Play className="size-4 fill-current" />
+              <Play className="size-[18px] sm:size-4 sm:fill-current" strokeWidth={1.75} />
               <span>Continuar a leitura</span>
             </button>
           </div>
         </div>
 
         {/* 3D Hardcover Book Mockup */}
-        <div className="shrink-0 self-center sm:self-auto py-2 pr-2">
-          <div className="relative h-42 w-36 sm:h-60 sm:w-44 lg:h-54 lg:w-38 [perspective:1100px]">
+        <div className="shrink-0 self-center py-1 sm:self-auto sm:py-2 sm:pr-2">
+          <div className="relative h-[201px] w-[132px] sm:h-60 sm:w-44 lg:h-54 lg:w-38 [perspective:1100px]">
             {/* Ground / Ambient Drop Shadow */}
             <div
               aria-hidden="true"
