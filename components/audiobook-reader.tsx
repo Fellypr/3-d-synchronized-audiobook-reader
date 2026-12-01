@@ -103,6 +103,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [focusMode, setFocusMode] = useState(false)
   const [focusToolbarOpen, setFocusToolbarOpen] = useState(false)
   const [focusPlayerOpen, setFocusPlayerOpen] = useState(false)
+  const [focusControlsHovered, setFocusControlsHovered] = useState(false)
+  const [focusControlsDimmed, setFocusControlsDimmed] = useState(false)
   const [dragRange, setDragRange] = useState<{ start: number; end: number } | null>(null)
   const dragRangeRef = useRef<{ start: number; end: number } | null>(null)
   dragRangeRef.current = dragRange
@@ -110,6 +112,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [page, setPage] = useState(0)
   const [flip, setFlip] = useState(0)
   const [flipDirection, setFlipDirection] = useState<1 | -1>(1)
+  const [isPageTurning, setIsPageTurning] = useState(false)
   const [swipeOffset, setSwipeOffset] = useState(0)
   const swipeStartRef = useRef<{ x: number; y: number; active: boolean; lockedHorizontal: boolean } | null>(null)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
@@ -520,12 +523,19 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     })
   }
 
-  function seek(index: number) {
+  function seek(index: number, options?: { preservePause?: boolean }) {
     const next = words[index]?.i ?? 0
+    const wasPlaying = playing && !(audioRef.current?.paused ?? true)
     playbackSampleRef.current = null
     if (audioRef.current) {
       audioRef.current.currentTime = next
-      if (audioUrl) void audioRef.current.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
+      if (audioUrl && (!options?.preservePause || wasPlaying)) {
+        void audioRef.current.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
+      } else {
+        setTime(next)
+      }
+    } else {
+      setTime(next)
     }
     saveProgress(next)
     setActive(index)
@@ -541,15 +551,15 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         const targetPageNum = next * 2 + 1
         const range = pdfPageRanges.find((r) => r.pageNumber === targetPageNum)
         if (range && words[range.startWordIndex]) {
-          seek(range.startWordIndex)
+          seek(range.startWordIndex, { preservePause: true })
           return
         }
       }
       const index = next * wordsPerPage * 2
-      if (words[index]) seek(index)
+      if (words[index]) seek(index, { preservePause: true })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [page, pdfDoc, pdfPageRanges, totalSpreads, viewMode, words, wordsPerPage]
+    [page, pdfDoc, pdfPageRanges, playing, totalSpreads, viewMode, words, wordsPerPage]
   )
 
   const navigateByViewport = useCallback(
@@ -573,15 +583,15 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
         const range = pdfPageRanges.find((r) => r.pageNumber === targetSinglePage)
         if (range && words[range.startWordIndex]) {
-          seek(range.startWordIndex)
+          seek(range.startWordIndex, { preservePause: true })
           return
         }
       }
       const index = (targetSinglePage - 1) * wordsPerPage
-      if (words[index]) seek(index)
+      if (words[index]) seek(index, { preservePause: true })
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isMobileRightPage, navigate, page, pdfDoc, pdfPageRanges, totalPages, totalSpreads, viewMode, words, wordsPerPage]
+    [isMobileRightPage, navigate, page, pdfDoc, pdfPageRanges, playing, totalPages, totalSpreads, viewMode, words, wordsPerPage]
   )
 
   const handleSelectPageFromIndex = useCallback(
@@ -833,6 +843,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     setHighlighterOpen(false)
     setFocusToolbarOpen(false)
     setFocusPlayerOpen(false)
+    setFocusControlsHovered(false)
+    setFocusControlsDimmed(false)
     setFocusMode(true)
   }, [])
 
@@ -840,8 +852,32 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     setFocusMode(false)
     setFocusToolbarOpen(false)
     setFocusPlayerOpen(false)
+    setFocusControlsHovered(false)
+    setFocusControlsDimmed(false)
     setHighlighterOpen(false)
   }, [])
+
+  // Dim Focus Mode floating handles after 3 seconds while audio is playing
+  useEffect(() => {
+    if (!focusMode || !playing || focusControlsHovered || focusToolbarOpen || highlighterOpen) {
+      setFocusControlsDimmed(false)
+      return
+    }
+    const timer = setTimeout(() => {
+      setFocusControlsDimmed(true)
+    }, 3000)
+    return () => clearTimeout(timer)
+  }, [focusControlsHovered, focusMode, focusToolbarOpen, highlighterOpen, playing])
+
+  // Trigger 3D realistic turning leaf overlay whenever flip increments
+  useEffect(() => {
+    if (flip === 0) return
+    setIsPageTurning(true)
+    const timer = setTimeout(() => {
+      setIsPageTurning(false)
+    }, 580)
+    return () => clearTimeout(timer)
+  }, [flip])
 
   useEffect(() => {
     if (!focusMode) return
@@ -1609,16 +1645,115 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             <div
               className={
                 focusMode
-                  ? 'grid h-full w-full grid-cols-1 overflow-y-auto md:grid-cols-2 md:gap-[2px]'
-                  : 'grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-[3px] md:grid-cols-2 md:gap-[2px]'
+                  ? 'relative grid h-full w-full grid-cols-1 overflow-y-auto [perspective:2000px] md:grid-cols-2 md:gap-[2px]'
+                  : 'relative grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-[3px] [perspective:2000px] md:grid-cols-2 md:gap-[2px]'
               }
             >
+              {/* Realistic 3D Page-Turn Leaf Overlay (Desktop Spread & Mobile Single Page) */}
+              {isPageTurning && (
+                <>
+                  {/* Desktop 2-page spread turning sheet anchored at center spine */}
+                  <motion.div
+                    key={`turn-desktop-${flip}`}
+                    aria-hidden="true"
+                    initial={{ rotateY: 0 }}
+                    animate={{ rotateY: flipDirection === 1 ? -180 : 180 }}
+                    transition={{ duration: 0.56, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                      transformStyle: 'preserve-3d',
+                      transformOrigin: flipDirection === 1 ? 'left center' : 'right center',
+                    }}
+                    className={`pointer-events-none absolute inset-y-0 z-30 hidden w-1/2 md:block ${
+                      flipDirection === 1 ? 'left-1/2' : 'left-0'
+                    }`}
+                  >
+                    {/* Front face of turning sheet */}
+                    <div
+                      style={{ backfaceVisibility: 'hidden', WebkitBackfaceVisibility: 'hidden' }}
+                      className={`absolute inset-0 overflow-hidden ${pageBg} ${
+                        flipDirection === 1 ? 'rounded-r-[3px]' : 'rounded-l-[3px]'
+                      } shadow-[0_12px_36px_rgba(0,0,0,0.32)]`}
+                    >
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            flipDirection === 1
+                              ? 'linear-gradient(to right, rgba(0,0,0,0.22) 0%, rgba(255,255,255,0.08) 18%, rgba(0,0,0,0.06) 65%, rgba(0,0,0,0.22) 100%)'
+                              : 'linear-gradient(to left, rgba(0,0,0,0.22) 0%, rgba(255,255,255,0.08) 18%, rgba(0,0,0,0.06) 65%, rgba(0,0,0,0.22) 100%)',
+                        }}
+                      />
+                    </div>
+
+                    {/* Back face of turning sheet */}
+                    <div
+                      style={{
+                        transform: 'rotateY(180deg)',
+                        backfaceVisibility: 'hidden',
+                        WebkitBackfaceVisibility: 'hidden',
+                      }}
+                      className={`absolute inset-0 overflow-hidden ${pageBg} ${
+                        flipDirection === 1 ? 'rounded-l-[3px]' : 'rounded-r-[3px]'
+                      } shadow-[0_12px_36px_rgba(0,0,0,0.32)]`}
+                    >
+                      <div
+                        className="absolute inset-0"
+                        style={{
+                          background:
+                            flipDirection === 1
+                              ? 'linear-gradient(to left, rgba(0,0,0,0.24) 0%, rgba(255,255,255,0.06) 20%, rgba(0,0,0,0.08) 100%)'
+                              : 'linear-gradient(to right, rgba(0,0,0,0.24) 0%, rgba(255,255,255,0.06) 20%, rgba(0,0,0,0.08) 100%)',
+                        }}
+                      />
+                    </div>
+                  </motion.div>
+
+                  {/* Subtle shadow cast onto the newly revealed page */}
+                  <motion.div
+                    key={`turn-shadow-${flip}`}
+                    aria-hidden="true"
+                    initial={{ opacity: 0.36 }}
+                    animate={{ opacity: 0 }}
+                    transition={{ duration: 0.56, ease: 'easeOut' }}
+                    className="pointer-events-none absolute inset-0 z-20 hidden bg-gradient-to-r from-black/25 via-black/15 to-transparent md:block"
+                  />
+
+                  {/* Mobile single-page realistic paper curl */}
+                  <motion.div
+                    key={`turn-mobile-${flip}`}
+                    aria-hidden="true"
+                    initial={{
+                      rotateY: flipDirection === 1 ? 0 : -105,
+                      opacity: 0.95,
+                    }}
+                    animate={{
+                      rotateY: flipDirection === 1 ? -115 : 0,
+                      opacity: 0,
+                    }}
+                    transition={{ duration: 0.46, ease: [0.22, 1, 0.36, 1] }}
+                    style={{
+                      transformStyle: 'preserve-3d',
+                      transformOrigin: 'left center',
+                    }}
+                    className={`pointer-events-none absolute inset-0 z-30 overflow-hidden ${pageBg} shadow-2xl md:hidden`}
+                  >
+                    <div
+                      className="absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(to right, rgba(0,0,0,0.26) 0%, rgba(255,255,255,0.08) 16%, rgba(0,0,0,0.14) 100%)',
+                      }}
+                    />
+                  </motion.div>
+                </>
+              )}
+
               <AnimatePresence mode="wait">
                 <motion.div
                   key={`${flip}-${viewMode}`}
-                  initial={{ opacity: 0.65, x: focusMode ? flipDirection * 28 : 0, scale: focusMode ? 1 : 0.995 }}
-                  animate={{ opacity: 1, x: 0, scale: 1 }}
-                  transition={{ duration: 0.28, ease: 'easeOut' }}
+                  initial={{ opacity: 0.85 }}
+                  animate={{ opacity: 1 }}
+                  transition={{ duration: 0.25, ease: 'easeOut' }}
                   className="contents"
                 >
                   {isSheetMode && pdfDoc ? (
@@ -1810,8 +1945,12 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       {/* Focus Mode: Discreet Page Indicator */}
       {focusMode && (
         <div
-          className={`pointer-events-none fixed bottom-2.5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-[#0d1117]/75 px-3 py-1 text-[11px] font-medium text-[#f4f1eb]/80 backdrop-blur-md transition-opacity duration-150 ${
-            dragRange !== null ? 'opacity-0' : 'opacity-100'
+          className={`pointer-events-none fixed bottom-2.5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-[#0d1117]/75 px-3 py-1 text-[11px] font-medium text-[#f4f1eb]/80 backdrop-blur-md transition-opacity duration-500 ${
+            dragRange !== null
+              ? 'opacity-0'
+              : focusControlsDimmed
+              ? 'opacity-20'
+              : 'opacity-100'
           }`}
         >
           <span className="hidden md:inline">
@@ -1826,8 +1965,19 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       {/* Focus Mode: Expandable Left-Edge Action Dock (Figma 81:2295 & 85:573) */}
       {focusMode && (
         <div
-          className={`fixed left-0 top-[24%] z-50 flex flex-col items-start gap-2 transition-opacity duration-150 ${
-            dragRange !== null ? 'pointer-events-none opacity-0' : 'opacity-100'
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'mouse') setFocusControlsHovered(true)
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'mouse') setFocusControlsHovered(false)
+          }}
+          onPointerDown={() => setFocusControlsDimmed(false)}
+          className={`fixed left-0 top-[24%] z-50 flex flex-col items-start gap-2 transition-opacity duration-500 ${
+            dragRange !== null
+              ? 'pointer-events-none opacity-0'
+              : focusControlsDimmed
+              ? 'opacity-20 hover:opacity-100'
+              : 'opacity-100'
           }`}
         >
           <div className="flex items-center rounded-r-full border border-l-0 border-white/15 bg-[#0d1117]/95 shadow-2xl backdrop-blur-xl">
@@ -1983,11 +2133,22 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       {focusMode && !focusPlayerOpen && (
         <button
           type="button"
+          onPointerEnter={(e) => {
+            if (e.pointerType === 'mouse') setFocusControlsHovered(true)
+          }}
+          onPointerLeave={(e) => {
+            if (e.pointerType === 'mouse') setFocusControlsHovered(false)
+          }}
+          onPointerDown={() => setFocusControlsDimmed(false)}
           onClick={() => setFocusPlayerOpen(true)}
           aria-label="Mostrar reprodutor de áudio"
           title="Mostrar reprodutor"
-          className={`fixed bottom-0 right-4 z-50 flex items-center justify-center rounded-t-xl border border-b-0 border-white/15 bg-[#0d1117]/95 px-4 py-1.5 text-[#d0d7e0] shadow-xl backdrop-blur-md hover:text-white transition-all duration-150 ${
-            dragRange !== null ? 'pointer-events-none opacity-0' : 'opacity-100'
+          className={`fixed bottom-0 right-4 z-50 flex items-center justify-center rounded-t-xl border border-b-0 border-white/15 bg-[#0d1117]/95 px-4 py-1.5 text-[#d0d7e0] shadow-xl backdrop-blur-md hover:text-white transition-all duration-500 ${
+            dragRange !== null
+              ? 'pointer-events-none opacity-0'
+              : focusControlsDimmed
+              ? 'opacity-20 hover:opacity-100'
+              : 'opacity-100'
           }`}
         >
           <ChevronUp className="size-4" />
