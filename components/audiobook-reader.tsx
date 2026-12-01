@@ -8,12 +8,15 @@ import {
   BookmarkCheck,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   FileAudio,
   FileJson,
   FileText,
   Home,
   List,
+  LogOut,
   Minus,
+  Pencil,
   Plus,
   Settings2,
   X,
@@ -40,6 +43,7 @@ import { BookmarkDetailModal } from '@/components/bookmarks/bookmark-detail-moda
 import { PdfPageSheet, type PageHighlightRange } from '@/components/reader-dashboard/pdf-page-sheet'
 import { TraditionalPlayer } from '@/components/audio-player/traditional-player'
 import { CompactPlayer } from '@/components/audio-player/compact-player'
+import { FocusPlayer } from '@/components/audio-player/focus-player'
 import { useAudioPlayerController } from '@/hooks/use-audio-player-controller'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
 
@@ -95,10 +99,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [bookmarkFeedback, setBookmarkFeedback] = useState<string | null>(null)
   const [isDeletingBookmarkId, setIsDeletingBookmarkId] = useState<string | null>(null)
   const [activePen, setActivePen] = useState<BookmarkCategoryId | null>(null)
+  const [highlighterOpen, setHighlighterOpen] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
+  const [focusToolbarOpen, setFocusToolbarOpen] = useState(false)
+  const [focusPlayerOpen, setFocusPlayerOpen] = useState(false)
   const [dragRange, setDragRange] = useState<{ start: number; end: number } | null>(null)
   const [selectedBookmarkForModal, setSelectedBookmarkForModal] = useState<BookmarkItem | null>(null)
   const [page, setPage] = useState(0)
   const [flip, setFlip] = useState(0)
+  const [flipDirection, setFlipDirection] = useState<1 | -1>(1)
+  const [swipeOffset, setSwipeOffset] = useState(0)
+  const swipeStartRef = useRef<{ x: number; y: number; active: boolean; lockedHorizontal: boolean } | null>(null)
   const [audioUrl, setAudioUrl] = useState<string | null>(null)
   const [coverUrl, setCoverUrl] = useState<string | null>(null)
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
@@ -521,6 +532,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const navigate = useCallback(
     (nextPage: number) => {
       const next = Math.max(0, Math.min(totalSpreads - 1, nextPage))
+      setFlipDirection(next >= page ? 1 : -1)
       setPage(next)
       setFlip((value) => value + 1)
       if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
@@ -535,7 +547,39 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       if (words[index]) seek(index)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pdfDoc, pdfPageRanges, totalSpreads, viewMode, words, wordsPerPage]
+    [page, pdfDoc, pdfPageRanges, totalSpreads, viewMode, words, wordsPerPage]
+  )
+
+  const navigateByViewport = useCallback(
+    (direction: 1 | -1) => {
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
+      if (!isMobile) {
+        setFlipDirection(direction)
+        navigate(page + direction)
+        return
+      }
+
+      const currentSinglePage = isMobileRightPage ? page * 2 + 2 : page * 2 + 1
+      const targetSinglePage = Math.max(1, Math.min(totalPages, currentSinglePage + direction))
+      if (targetSinglePage === currentSinglePage) return
+
+      const targetSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((targetSinglePage - 1) / 2)))
+      setFlipDirection(direction)
+      setPage(targetSpread)
+      setFlip((value) => value + 1)
+
+      if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+        const range = pdfPageRanges.find((r) => r.pageNumber === targetSinglePage)
+        if (range && words[range.startWordIndex]) {
+          seek(range.startWordIndex)
+          return
+        }
+      }
+      const index = (targetSinglePage - 1) * wordsPerPage
+      if (words[index]) seek(index)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isMobileRightPage, navigate, page, pdfDoc, pdfPageRanges, totalPages, totalSpreads, viewMode, words, wordsPerPage]
   )
 
   const handleSelectPageFromIndex = useCallback(
@@ -741,6 +785,102 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   }, [bookmarks])
 
   const activePenColor = activePen ? getCategoryConfig(activePen).color : null
+
+  const handleSelectPen = useCallback(
+    (categoryId: BookmarkCategoryId | null) => {
+      setActivePen(categoryId)
+      if (focusMode && categoryId !== null) {
+        setHighlighterOpen(false)
+        setFocusToolbarOpen(false)
+      }
+    },
+    [focusMode]
+  )
+
+  const enterFocusMode = useCallback(() => {
+    setHighlighterOpen(false)
+    setFocusToolbarOpen(false)
+    setFocusPlayerOpen(false)
+    setFocusMode(true)
+  }, [])
+
+  const exitFocusMode = useCallback(() => {
+    setFocusMode(false)
+    setFocusToolbarOpen(false)
+    setFocusPlayerOpen(false)
+    setHighlighterOpen(false)
+  }, [])
+
+  useEffect(() => {
+    if (!focusMode) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (highlighterOpen) {
+          setHighlighterOpen(false)
+        } else if (focusToolbarOpen) {
+          setFocusToolbarOpen(false)
+        } else {
+          exitFocusMode()
+        }
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [exitFocusMode, focusMode, focusToolbarOpen, highlighterOpen])
+
+  const handleStagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!focusMode || activePenColor) return
+      if (e.pointerType === 'mouse' && e.button !== 0) return
+      swipeStartRef.current = { x: e.clientX, y: e.clientY, active: true, lockedHorizontal: false }
+      setSwipeOffset(0)
+    },
+    [activePenColor, focusMode]
+  )
+
+  const handleStagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = swipeStartRef.current
+      if (!st || !st.active || !focusMode || activePenColor) return
+      const dx = e.clientX - st.x
+      const dy = e.clientY - st.y
+
+      if (!st.lockedHorizontal) {
+        if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+          st.active = false
+          setSwipeOffset(0)
+          return
+        }
+        if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+          st.lockedHorizontal = true
+        }
+      }
+
+      if (st.lockedHorizontal) {
+        setSwipeOffset(Math.max(-140, Math.min(140, dx)))
+      }
+    },
+    [activePenColor, focusMode]
+  )
+
+  const handleStagePointerEnd = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      const st = swipeStartRef.current
+      swipeStartRef.current = null
+      if (!st || !st.active || !focusMode || activePenColor) {
+        setSwipeOffset(0)
+        return
+      }
+      const dx = e.clientX - st.x
+      const dy = e.clientY - st.y
+      setSwipeOffset(0)
+
+      if (Math.abs(dx) >= 50 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        navigateByViewport(dx < 0 ? 1 : -1)
+      }
+    },
+    [activePenColor, focusMode, navigateByViewport]
+  )
 
   const audioControllerActions = useAudioPlayerController({
     audioRef,
@@ -1004,7 +1144,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       />
 
       {/* Refined Header */}
-      <header className="sticky top-0 z-30 flex h-16 md:h-20 items-center justify-between border-b border-white/10 bg-[#0d1015]/85 px-4 backdrop-blur-xl md:px-8">
+      {!focusMode && (
+        <header className="sticky top-0 z-30 flex h-16 md:h-20 items-center justify-between border-b border-white/10 bg-[#0d1015]/85 px-4 backdrop-blur-xl md:px-8">
         <div className="flex items-center gap-2.5 sm:gap-3.5 min-w-0 pr-2">
           {coverUrl ? (
             <img
@@ -1044,7 +1185,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             onClick={() => setIndexOpen(!indexOpen)}
             aria-expanded={indexOpen}
             aria-controls="book-index-sidebar"
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 sm:px-3 text-xs font-medium transition-all ${
+            className={`flex size-9 sm:size-auto items-center justify-center gap-1.5 rounded-full border sm:px-3 sm:py-1.5 text-xs font-medium transition-all ${
               indexOpen
                 ? 'border-amber-500/40 bg-amber-500/20 text-amber-300 shadow-xs'
                 : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
@@ -1052,48 +1193,50 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             title="Índice de capítulos e seções"
             aria-label="Índice do Livro"
           >
-            <List className="size-3.5" />
-            <span className="hidden xs:inline">Índice</span>
+            <List className="size-4 sm:size-3.5" />
+            <span className="hidden sm:inline">Índice</span>
           </button>
 
           {pdfDoc && (
             <button
               onClick={() => setViewMode(viewMode === 'sheet' ? 'text' : 'sheet')}
-              className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 sm:px-3 text-xs font-medium transition-all ${
+              className={`flex size-9 sm:size-auto items-center justify-center gap-1.5 rounded-full border sm:px-3 sm:py-1.5 text-xs font-medium transition-all ${
                 viewMode === 'sheet'
                   ? 'border-amber-500/40 bg-amber-500/15 text-amber-300 font-semibold shadow-xs'
                   : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
               }`}
               title={viewMode === 'sheet' ? 'Alternar para texto corrido ajustável' : 'Exibir folha real do PDF'}
+              aria-label={viewMode === 'sheet' ? 'Folha Real' : 'Texto'}
             >
-              <FileText className="size-3.5" />
-              <span className="hidden xs:inline">{viewMode === 'sheet' ? 'Folha Real' : 'Texto'}</span>
+              <FileText className="size-4 sm:size-3.5" />
+              <span className="hidden sm:inline">{viewMode === 'sheet' ? 'Folha Real' : 'Texto'}</span>
             </button>
           )}
           <button
             onClick={handleGoHome}
-            className="flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-medium text-[#f0ede6] hover:bg-white/10 hover:border-white/20 transition-all"
+            className="flex size-9 sm:size-auto items-center justify-center gap-1.5 rounded-full border border-white/10 bg-white/5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-medium text-[#f0ede6] hover:bg-white/10 hover:border-white/20 transition-all"
             aria-label="Voltar à biblioteca"
             title="Salvar e voltar ao menu"
           >
-            <Home className="size-3.5 sm:size-4" />
+            <Home className="size-4" />
             <span className="hidden sm:inline">Biblioteca</span>
           </button>
           <button
             onClick={() => setSettingsOpen(!settingsOpen)}
-            className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1.5 sm:px-3.5 sm:py-2 text-xs sm:text-sm font-medium transition-all ${
+            className={`flex size-9 sm:size-auto items-center justify-center gap-1.5 rounded-full border sm:px-3.5 sm:py-2 text-xs sm:text-sm font-medium transition-all ${
               settingsOpen
                 ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
                 : 'border-white/10 bg-white/5 text-[#f0ede6] hover:bg-white/10 hover:border-white/20'
             }`}
             aria-label="Ajustes de leitura"
           >
-            <span className="font-serif font-bold text-xs sm:text-sm">Aa</span>
+            <span className="hidden sm:inline font-serif font-bold text-xs sm:text-sm">Aa</span>
             <span className="hidden md:inline">Ajustes</span>
-            <Settings2 className="size-3.5 sm:size-4" />
+            <Settings2 className="size-4" />
           </button>
         </div>
       </header>
+      )}
 
       {/* Reading Settings Drawer (Bottom Sheet on Mobile, Popover on Desktop) */}
       <AnimatePresence>
@@ -1287,70 +1430,161 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       </AnimatePresence>
 
       {/* Main Reading Canvas */}
-      <div className="relative z-10 mx-auto flex max-w-[1300px] flex-col px-3.5 pb-36 pt-4 sm:px-6 sm:pt-6 md:px-10 md:pt-8">
-        {/* Subheader info & Highlighter Pens & Bookmark */}
-        <div className="mb-3.5 sm:mb-5 flex flex-wrap items-center justify-between gap-2.5">
-          <div>
-            <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/80">
-              Capítulo 01
-            </p>
-            <p className="mt-0.5 text-xs text-[#9fa7b5]">
-              {Math.round((active / Math.max(1, words.length - 1)) * 100)}% concluído · {words.length.toLocaleString('pt-BR')} palavras
-            </p>
+      <div
+        className={
+          focusMode
+            ? 'fixed inset-0 z-30 flex flex-col overflow-hidden bg-[#0b1117]'
+            : 'relative z-10 mx-auto flex max-w-[1300px] flex-col px-3.5 pb-36 pt-4 sm:px-6 sm:pt-6 md:px-10 md:pt-8'
+        }
+      >
+        {/* Subheader info & Modo Foco, Pencil Palette & Bookmark */}
+        {!focusMode && (
+          <div className="mb-3.5 sm:mb-5 flex flex-col gap-2.5">
+            <div className="flex items-center justify-between gap-2.5">
+              <div className="min-w-0">
+                <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/80">
+                  Capítulo 01
+                </p>
+                <p className="mt-0.5 text-[11px] sm:text-xs text-[#9fa7b5] truncate">
+                  {Math.round((active / Math.max(1, words.length - 1)) * 100)}% concluído · {words.length.toLocaleString('pt-BR')} palavras
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={enterFocusMode}
+                  className="rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-[11px] sm:text-xs font-semibold text-white hover:bg-white/10 transition-all"
+                  aria-label="Ativar modo foco"
+                  title="Ativar modo foco"
+                >
+                  Modo foco
+                </button>
+
+              <button
+                type="button"
+                onClick={() => setHighlighterOpen((prev) => !prev)}
+                aria-expanded={highlighterOpen}
+                aria-label="Abrir paleta de marcações"
+                title="Abrir paleta de marcações"
+                className={`relative flex size-9 sm:size-10 items-center justify-center rounded-full border transition-all ${
+                  highlighterOpen || activePen
+                    ? 'border-amber-500/40 bg-amber-500/20 text-amber-300 shadow-md shadow-amber-500/10'
+                    : 'border-white/10 bg-white/5 text-[#c8d0dc] hover:bg-white/10'
+                }`}
+              >
+                <Pencil
+                  className="size-4 sm:size-[18px]"
+                  style={activePenColor ? { color: activePenColor } : undefined}
+                />
+                {activePenColor && (
+                  <span
+                    className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-[#0d1015]"
+                    style={{ backgroundColor: activePenColor }}
+                  />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleSaveBookmark()}
+                disabled={isSavingBookmark}
+                className={`flex size-9 sm:size-10 items-center justify-center rounded-full border transition-all disabled:opacity-50 ${
+                  bookmarked
+                    ? 'border-amber-500/40 bg-amber-500/20 text-amber-300 shadow-md shadow-amber-500/10'
+                    : 'border-white/10 bg-white/5 text-[#c8d0dc] hover:bg-white/10'
+                }`}
+                aria-label="Salvar marcador no ponto atual"
+                title="Salvar marcador no ponto atual"
+              >
+                {bookmarked ? (
+                  <BookmarkCheck className="size-4 sm:size-5 fill-amber-400 text-amber-400" />
+                ) : (
+                  <Bookmark className="size-4 sm:size-5" />
+                )}
+              </button>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <HighlighterToolbar activePen={activePen} onSelectPen={setActivePen} />
-
-            {bookmarkFeedback && (
-              <span className="text-xs font-medium text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-full animate-in fade-in">
-                {bookmarkFeedback}
-              </span>
+          <AnimatePresence>
+            {(highlighterOpen || bookmarkFeedback) && (
+              <motion.div
+                initial={{ opacity: 0, y: -6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16 }}
+                className="flex flex-wrap items-center justify-end gap-2"
+              >
+                {bookmarkFeedback && (
+                  <span className="text-xs font-medium text-amber-300 bg-amber-500/15 border border-amber-500/30 px-2.5 py-1 rounded-full animate-in fade-in">
+                    {bookmarkFeedback}
+                  </span>
+                )}
+                {highlighterOpen && (
+                  <HighlighterToolbar activePen={activePen} onSelectPen={setActivePen} />
+                )}
+              </motion.div>
             )}
-            <button
-              type="button"
-              onClick={() => void handleSaveBookmark()}
-              disabled={isSavingBookmark}
-              className={`rounded-full border p-2 sm:p-2.5 transition-all disabled:opacity-50 ${
-                bookmarked
-                  ? 'border-amber-500/40 bg-amber-500/20 text-amber-300 shadow-md shadow-amber-500/10'
-                  : 'border-white/10 bg-white/5 text-[#c8d0dc] hover:bg-white/10'
-              }`}
-              aria-label="Salvar marcador no ponto atual"
-              title="Salvar marcador no ponto atual"
-            >
-              {bookmarked ? (
-                <BookmarkCheck className="size-4 sm:size-5 fill-amber-400 text-amber-400" />
-              ) : (
-                <Bookmark className="size-4 sm:size-5" />
-              )}
-            </button>
-          </div>
+          </AnimatePresence>
         </div>
+        )}
 
-        {/* 3D Realistic Book Stage */}
-        <div className="relative mx-auto w-full max-w-[1240px] [perspective:1800px]">
+        {/* 3D Realistic Book Stage (Full-bleed when Focus Mode is active) */}
+        <div
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerEnd}
+          onPointerCancel={handleStagePointerEnd}
+          style={
+            focusMode && swipeOffset !== 0
+              ? { transform: `translateX(${swipeOffset * 0.28}px)` }
+              : undefined
+          }
+          className={
+            focusMode
+              ? `relative flex-1 h-full w-full overflow-hidden touch-pan-y transition-transform duration-75 ${
+                  !activePenColor ? 'cursor-grab active:cursor-grabbing select-none' : ''
+                }`
+              : 'relative mx-auto w-full max-w-[1240px] [perspective:1800px]'
+          }
+        >
           {/* Ambient Table Contact Shadow */}
-          <div className="pointer-events-none absolute -inset-x-6 bottom-[-22px] h-14 rounded-[50%] bg-black/80 blur-2xl opacity-90" />
+          {!focusMode && (
+            <div className="pointer-events-none absolute -inset-x-6 bottom-[-22px] h-14 rounded-[50%] bg-black/80 blur-2xl opacity-90" />
+          )}
 
           {/* Satin Ribbon Bookmark Hanging from Top Spine (Desktop) */}
-          <div className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 z-30 hidden md:block">
-            <div className="relative h-20 w-3.5 bg-gradient-to-b from-[#8f251a] via-[#c23b2e] to-[#8f251a] shadow-lg rounded-b-sm border-x border-[#ff8b80]/20" />
-          </div>
+          {!focusMode && (
+            <div className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 z-30 hidden md:block">
+              <div className="relative h-20 w-3.5 bg-gradient-to-b from-[#8f251a] via-[#c23b2e] to-[#8f251a] shadow-lg rounded-b-sm border-x border-[#ff8b80]/20" />
+            </div>
+          )}
 
           {/* Hardcover Casing & Multi-layered Fore-edge Page Stack */}
-          <div className="relative book-3d-hardcover rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 md:p-3.5">
+          <div
+            className={
+              focusMode
+                ? 'relative h-full w-full'
+                : 'relative book-3d-hardcover rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 md:p-3.5'
+            }
+          >
             {/* 3D Spine Gutter Depression (Desktop) */}
             <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 hidden w-12 -translate-x-1/2 book-spine-shadow-3d md:block" />
 
             {/* Book Body (Spread on Desktop, Active Single Page on Mobile) */}
-            <div className="grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-[3px] md:grid-cols-2 md:gap-[2px]">
+            <div
+              className={
+                focusMode
+                  ? 'grid h-full w-full grid-cols-1 overflow-y-auto md:grid-cols-2 md:gap-[2px]'
+                  : 'grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-[3px] md:grid-cols-2 md:gap-[2px]'
+              }
+            >
               <AnimatePresence mode="wait">
                 <motion.div
                   key={`${flip}-${viewMode}`}
-                  initial={{ opacity: 0.65, scale: 0.995 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  transition={{ duration: 0.35, ease: 'easeOut' }}
+                  initial={{ opacity: 0.65, x: focusMode ? flipDirection * 28 : 0, scale: focusMode ? 1 : 0.995 }}
+                  animate={{ opacity: 1, x: 0, scale: 1 }}
+                  transition={{ duration: 0.28, ease: 'easeOut' }}
                   className="contents"
                 >
                   {isSheetMode && pdfDoc ? (
@@ -1401,7 +1635,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                       return (
                         <article
                           key={sideIndex}
-                          className={`relative min-h-[540px] sm:min-h-[640px] md:min-h-[760px] overflow-hidden p-6 sm:p-8 md:p-12 ${pageBg} ${
+                          className={`relative ${
+                            focusMode
+                              ? 'min-h-full pb-16 sm:pb-12'
+                              : 'min-h-[540px] sm:min-h-[640px] md:min-h-[760px]'
+                          } overflow-hidden p-5 sm:p-8 md:p-12 ${pageBg} ${
                             isRight
                               ? 'book-page-curve-right rounded-r-[2px] md:pl-12'
                               : 'book-page-curve-left rounded-l-[2px] md:pr-12'
@@ -1504,37 +1742,240 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         </div>
 
         {/* Page Switcher Bar */}
-        <div className="mx-auto mt-3 sm:mt-5 mb-2 flex w-full max-w-[1120px] items-center justify-between text-xs text-[#9aa6b6]">
-          <button
-            onClick={() => navigate(page - 1)}
-            disabled={page === 0}
-            className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
-          >
-            <ChevronLeft className="size-4" />
-            <span>Anterior</span>
-          </button>
+        {!focusMode && (
+          <div className="mx-auto mt-3 sm:mt-5 mb-2 flex w-full max-w-[1120px] items-center justify-between text-xs text-[#9aa6b6]">
+            <button
+              onClick={() => navigate(page - 1)}
+              disabled={page === 0}
+              className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            >
+              <ChevronLeft className="size-4" />
+              <span>Anterior</span>
+            </button>
 
-          <span className="font-medium text-amber-400/90 text-[11px] sm:text-xs">
-            <span className="hidden sm:inline">Páginas {page * 2 + 1}–{Math.min(page * 2 + 2, totalPages)} de {totalPages}</span>
-            <span className="sm:hidden">
-              Página {isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1} de {totalPages}
+            <span className="font-medium text-amber-400/90 text-[11px] sm:text-xs">
+              <span className="hidden sm:inline">Páginas {page * 2 + 1}–{Math.min(page * 2 + 2, totalPages)} de {totalPages}</span>
+              <span className="sm:hidden">
+                Página {isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1} de {totalPages}
+              </span>
             </span>
-          </span>
 
-          <button
-            onClick={() => navigate(page + 1)}
-            disabled={page >= totalSpreads - 1}
-            className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
-          >
-            <span>Próxima</span>
-            <ChevronRight className="size-4" />
-          </button>
-        </div>
+            <button
+              onClick={() => navigate(page + 1)}
+              disabled={page >= totalSpreads - 1}
+              className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
+            >
+              <span>Próxima</span>
+              <ChevronRight className="size-4" />
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Alternância entre Reprodutor Tradicional e Compacto com AnimatePresence mode='wait' */}
+      {/* Focus Mode: Discreet Page Indicator */}
+      {focusMode && (
+        <div
+          className={`pointer-events-none fixed bottom-2.5 left-1/2 z-40 -translate-x-1/2 rounded-full border border-white/10 bg-[#0d1117]/75 px-3 py-1 text-[11px] font-medium text-[#f4f1eb]/80 backdrop-blur-md transition-opacity duration-150 ${
+            dragRange !== null ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
+          <span className="hidden md:inline">
+            Páginas {page * 2 + 1}–{Math.min(page * 2 + 2, totalPages)} de {totalPages}
+          </span>
+          <span className="md:hidden">
+            Página {isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1} de {totalPages}
+          </span>
+        </div>
+      )}
+
+      {/* Focus Mode: Expandable Left-Edge Action Dock (Figma 81:2295 & 85:573) */}
+      {focusMode && (
+        <div
+          className={`fixed left-0 top-[24%] z-50 flex flex-col items-start gap-2 transition-opacity duration-150 ${
+            dragRange !== null ? 'pointer-events-none opacity-0' : 'opacity-100'
+          }`}
+        >
+          <div className="flex items-center rounded-r-full border border-l-0 border-white/15 bg-[#0d1117]/95 shadow-2xl backdrop-blur-xl">
+            {focusToolbarOpen ? (
+              <div className="flex items-center gap-1.5 py-2 pl-3 pr-2">
+                <button
+                  type="button"
+                  onClick={() => setHighlighterOpen((prev) => !prev)}
+                  aria-expanded={highlighterOpen}
+                  aria-label="Abrir paleta de marcações"
+                  title="Paleta de marcações"
+                  className={`relative flex size-9 items-center justify-center rounded-full border transition-all ${
+                    highlighterOpen || activePen
+                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                      : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
+                  }`}
+                >
+                  <Pencil
+                    className="size-4"
+                    style={activePenColor ? { color: activePenColor } : undefined}
+                  />
+                  {activePenColor && (
+                    <span
+                      className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-[#0d1117]"
+                      style={{ backgroundColor: activePenColor }}
+                    />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleSaveBookmark()}
+                  disabled={isSavingBookmark}
+                  aria-label="Salvar marcador no ponto atual"
+                  title="Salvar marcador"
+                  className={`flex size-9 items-center justify-center rounded-full border transition-all disabled:opacity-50 ${
+                    bookmarked
+                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                      : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
+                  }`}
+                >
+                  {bookmarked ? (
+                    <BookmarkCheck className="size-4 fill-amber-400 text-amber-400" />
+                  ) : (
+                    <Bookmark className="size-4" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIndexOpen((prev) => !prev)}
+                  aria-label="Índice do Livro"
+                  title="Índice do Livro"
+                  className={`flex size-9 items-center justify-center rounded-full border transition-all ${
+                    indexOpen
+                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                      : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
+                  }`}
+                >
+                  <List className="size-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  aria-label="Voltar à biblioteca"
+                  title="Biblioteca"
+                  className="flex size-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10 transition-all"
+                >
+                  <Home className="size-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen((prev) => !prev)}
+                  aria-label="Ajustes de leitura"
+                  title="Ajustes de leitura"
+                  className={`flex size-9 items-center justify-center rounded-full border transition-all ${
+                    settingsOpen
+                      ? 'border-amber-500/40 bg-amber-500/20 text-amber-300'
+                      : 'border-white/10 bg-white/5 text-[#d0d7e0] hover:bg-white/10'
+                  }`}
+                >
+                  <Settings2 className="size-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={exitFocusMode}
+                  aria-label="Sair do modo foco"
+                  title="Sair do modo foco"
+                  className="flex size-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-[#f4f1eb] hover:bg-white/15 transition-all"
+                >
+                  <LogOut className="size-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFocusToolbarOpen(false)
+                    setHighlighterOpen(false)
+                  }}
+                  aria-label="Recolher barra do modo foco"
+                  title="Recolher"
+                  className="flex size-8 items-center justify-center rounded-full text-[#9fa7b5] hover:bg-white/10 hover:text-white transition-all"
+                >
+                  <ChevronLeft className="size-4" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setFocusToolbarOpen(true)}
+                aria-label="Expandir ações do modo foco"
+                title={activePenColor ? 'Ações do modo foco (caneta ativa)' : 'Ações do modo foco'}
+                className="relative flex items-center justify-center py-3 pl-1.5 pr-2 text-[#d0d7e0] hover:text-white transition-colors"
+              >
+                <ChevronRight className="size-4" />
+                {activePenColor && (
+                  <span
+                    className="absolute right-1 top-1.5 size-2 rounded-full ring-2 ring-[#0d1117]"
+                    style={{ backgroundColor: activePenColor }}
+                  />
+                )}
+              </button>
+            )}
+          </div>
+
+          <AnimatePresence>
+            {focusToolbarOpen && (highlighterOpen || bookmarkFeedback) && (
+              <motion.div
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -8 }}
+                transition={{ duration: 0.16 }}
+                className="ml-2 flex max-w-[calc(100vw-1rem)] flex-col items-start gap-2"
+              >
+                {bookmarkFeedback && (
+                  <span className="text-xs font-medium text-amber-300 bg-[#0d1117]/95 border border-amber-500/30 px-2.5 py-1 rounded-full shadow-lg">
+                    {bookmarkFeedback}
+                  </span>
+                )}
+                {highlighterOpen && (
+                  <HighlighterToolbar activePen={activePen} onSelectPen={handleSelectPen} />
+                )}
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+      )}
+
+      {/* Focus Mode: Bottom-Right Expandable Player Handle */}
+      {focusMode && !focusPlayerOpen && (
+        <button
+          type="button"
+          onClick={() => setFocusPlayerOpen(true)}
+          aria-label="Mostrar reprodutor de áudio"
+          title="Mostrar reprodutor"
+          className={`fixed bottom-0 right-4 z-50 flex items-center justify-center rounded-t-xl border border-b-0 border-white/15 bg-[#0d1117]/95 px-4 py-1.5 text-[#d0d7e0] shadow-xl backdrop-blur-md hover:text-white transition-all duration-150 ${
+            dragRange !== null ? 'pointer-events-none opacity-0' : 'opacity-100'
+          }`}
+        >
+          <ChevronUp className="size-4" />
+        </button>
+      )}
+
+      {/* Alternância entre Reprodutor do Modo Foco, Tradicional e Compacto */}
       <AnimatePresence mode="wait">
-        {playerMode === 'compact' ? (
+        {focusMode ? (
+          focusPlayerOpen ? (
+            <FocusPlayer
+              key="focus-player"
+              state={audioPlayerState}
+              actions={audioControllerActions}
+              subtitle={
+                findActiveChapterAndSection(outlineItems, page * 2 + 1).section ||
+                findActiveChapterAndSection(outlineItems, page * 2 + 1).chapter ||
+                `Página ${page * 2 + 1} de ${totalPages}`
+              }
+              onCollapse={() => setFocusPlayerOpen(false)}
+            />
+          ) : null
+        ) : playerMode === 'compact' ? (
           <CompactPlayer
             key="compact"
             state={audioPlayerState}
