@@ -230,8 +230,8 @@ export function PdfPageSheet({
         />
 
         {/* Camada interativa de sincronização de palavras sobre o Canvas */}
-        <div className="absolute inset-0 select-none overflow-hidden">
-          {wordPositions.map((pos) => {
+        <div className={`absolute inset-0 select-none overflow-hidden ${activePenColor ? 'touch-none' : ''}`}>
+          {wordPositions.map((pos, posIdx) => {
             const isActive = pos.wordIndex === activeWordIndex
             const isDraggingWord =
               dragRange !== null &&
@@ -261,8 +261,9 @@ export function PdfPageSheet({
 
             return (
               <button
-                key={pos.wordIndex}
+                key={`${pos.wordIndex}-${posIdx}`}
                 type="button"
+                data-word-index={pos.wordIndex}
                 onPointerDown={(e) => {
                   if (activePenColor && onWordPointerDown) {
                     e.preventDefault()

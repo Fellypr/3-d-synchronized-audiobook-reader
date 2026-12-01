@@ -104,6 +104,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [focusToolbarOpen, setFocusToolbarOpen] = useState(false)
   const [focusPlayerOpen, setFocusPlayerOpen] = useState(false)
   const [dragRange, setDragRange] = useState<{ start: number; end: number } | null>(null)
+  const dragRangeRef = useRef<{ start: number; end: number } | null>(null)
+  dragRangeRef.current = dragRange
   const [selectedBookmarkForModal, setSelectedBookmarkForModal] = useState<BookmarkItem | null>(null)
   const [page, setPage] = useState(0)
   const [flip, setFlip] = useState(0)
@@ -764,16 +766,46 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     [audioUrl, bookId, outlineItems, page, time, title, words]
   )
 
+  const isDraggingHighlight = dragRange !== null
+
   useEffect(() => {
-    if (!dragRange || !activePen) return
-    const handlePointerUp = () => {
-      const { start, end } = dragRange
-      setDragRange(null)
-      void handleCreateRangeHighlight(start, end, activePen)
+    if (!isDraggingHighlight || !activePen) return
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const target = document.elementFromPoint(e.clientX, e.clientY)
+      const wordEl = target?.closest<HTMLElement>('[data-word-index]')
+      if (!wordEl) return
+      const rawIdx = wordEl.dataset.wordIndex
+      if (rawIdx == null) return
+      const wordIdx = Number(rawIdx)
+      if (!Number.isFinite(wordIdx)) return
+      setDragRange((prev) => {
+        if (!prev || prev.end === wordIdx) return prev
+        return { ...prev, end: wordIdx }
+      })
     }
+
+    const handlePointerUp = () => {
+      const current = dragRangeRef.current
+      setDragRange(null)
+      if (current) {
+        void handleCreateRangeHighlight(current.start, current.end, activePen)
+      }
+    }
+
+    const handlePointerCancel = () => {
+      setDragRange(null)
+    }
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true })
     window.addEventListener('pointerup', handlePointerUp)
-    return () => window.removeEventListener('pointerup', handlePointerUp)
-  }, [activePen, dragRange, handleCreateRangeHighlight])
+    window.addEventListener('pointercancel', handlePointerCancel)
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove)
+      window.removeEventListener('pointerup', handlePointerUp)
+      window.removeEventListener('pointercancel', handlePointerCancel)
+    }
+  }, [activePen, handleCreateRangeHighlight, isDraggingHighlight])
 
   const highlightRanges = useMemo<PageHighlightRange[]>(() => {
     return bookmarks.map((bm) => {
@@ -1542,8 +1574,10 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           }
           className={
             focusMode
-              ? `relative flex-1 h-full w-full overflow-hidden touch-pan-y transition-transform duration-75 ${
-                  !activePenColor ? 'cursor-grab active:cursor-grabbing select-none' : ''
+              ? `relative flex-1 h-full w-full overflow-hidden transition-transform duration-75 ${
+                  activePenColor
+                    ? 'touch-none select-none'
+                    : 'touch-pan-y cursor-grab active:cursor-grabbing select-none'
                 }`
               : 'relative mx-auto w-full max-w-[1240px] [perspective:1800px]'
           }
@@ -1653,7 +1687,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                             } top-0 w-6 from-black/15 to-transparent opacity-70`}
                           />
 
-                          <div className={`${textColors} ${activePen ? 'select-none cursor-crosshair' : 'select-text'} leading-relaxed`}>
+                          <div className={`${textColors} ${activePen ? 'select-none touch-none cursor-crosshair' : 'select-text'} leading-relaxed`}>
                             {side.map((word) => {
                               const index = words.indexOf(word)
                               const isActive = index === active
@@ -1682,6 +1716,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                 >
                                   <button
                                     type="button"
+                                    data-word-index={index}
                                     onPointerDown={(e) => {
                                       if (activePenColor) {
                                         e.preventDefault()

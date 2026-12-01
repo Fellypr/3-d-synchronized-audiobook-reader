@@ -41,7 +41,11 @@ type PageTokenBox = {
  * Normalizes text for matching by removing non-alphanumeric characters and lowercasing.
  */
 function normalize(str: string): string {
-  return (str || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  return (str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, '')
 }
 
 /**
@@ -292,58 +296,85 @@ export async function mapPdfDocumentToWords(
     })
 
     // Now map audio words in [startWordIndex, endWordIndex] to this page's token boxes
-    const positions: WordPosition[] = []
     const tokens = pageData[i].tokens
+    const tokenToWordIndex = new Map<number, number>()
     let tokenCursor = 0
 
     for (let wIdx = startWordIndex; wIdx <= endWordIndex && wIdx < words.length; wIdx++) {
       const audioWord = words[wIdx]
-      const normAudioWord = normalize(audioWord.p)
-      if (!normAudioWord) continue
+      const parts = audioWord.p.split(/\s+/).filter(Boolean)
 
-      let matchedBox: PageTokenBox | null = null
-      const searchStart = Math.max(0, tokenCursor - 2)
-      const searchEnd = Math.min(tokens.length, tokenCursor + 10)
+      for (const part of parts) {
+        const normPart = normalize(part)
+        if (!normPart) continue
 
-      // Pass 1: Prefer exact match inside the local window
-      for (let t = searchStart; t < searchEnd; t++) {
-        if (tokens[t].norm === normAudioWord) {
-          matchedBox = tokens[t]
-          tokenCursor = t + 1
-          break
-        }
-      }
+        let matchedIdx = -1
+        const searchStart = Math.max(0, tokenCursor - 1)
+        const searchEnd = Math.min(tokens.length, tokenCursor + 12)
 
-      // Pass 2: Safe partial match for longer words (>= 5 chars)
-      if (!matchedBox) {
+        // Pass 1: Prefer exact match inside the local window
         for (let t = searchStart; t < searchEnd; t++) {
-          if (isTokenMatch(tokens[t].norm, normAudioWord)) {
-            matchedBox = tokens[t]
-            tokenCursor = t + 1
+          if (!tokenToWordIndex.has(t) && tokens[t].norm === normPart) {
+            matchedIdx = t
             break
           }
         }
-      }
 
-      if (matchedBox) {
+        // Pass 2: Safe partial match for longer words (>= 5 chars)
+        if (matchedIdx < 0) {
+          for (let t = searchStart; t < searchEnd; t++) {
+            if (!tokenToWordIndex.has(t) && isTokenMatch(tokens[t].norm, normPart)) {
+              matchedIdx = t
+              break
+            }
+          }
+        }
+
+        if (matchedIdx >= 0) {
+          tokenToWordIndex.set(matchedIdx, wIdx)
+          tokenCursor = matchedIdx + 1
+        }
+      }
+    }
+
+    // Build ordered anchors and emit a WordPosition for every visible PDF token
+    // so dragging a highlighter across any phrase never skips intermediate words.
+    const matchedEntries = Array.from(tokenToWordIndex.entries()).sort((a, b) => a[0] - b[0])
+    const positions: WordPosition[] = []
+
+    if (matchedEntries.length > 0) {
+      let anchorPtr = 0
+      for (let t = 0; t < tokens.length; t++) {
+        while (anchorPtr < matchedEntries.length && matchedEntries[anchorPtr][0] < t) {
+          anchorPtr++
+        }
+
+        let resolvedWordIndex: number
+        const directMatch = tokenToWordIndex.get(t)
+        if (directMatch !== undefined) {
+          resolvedWordIndex = directMatch
+        } else {
+          const prevAnchor = anchorPtr > 0 ? matchedEntries[anchorPtr - 1] : null
+          const nextAnchor = anchorPtr < matchedEntries.length ? matchedEntries[anchorPtr] : null
+
+          if (prevAnchor && nextAnchor) {
+            const ratio = (t - prevAnchor[0]) / Math.max(1, nextAnchor[0] - prevAnchor[0])
+            resolvedWordIndex = Math.round(prevAnchor[1] + ratio * (nextAnchor[1] - prevAnchor[1]))
+          } else if (prevAnchor) {
+            resolvedWordIndex = prevAnchor[1]
+          } else {
+            resolvedWordIndex = nextAnchor![1]
+          }
+        }
+
+        const box = tokens[t]
         positions.push({
-          wordIndex: wIdx,
-          text: audioWord.p,
-          leftPercent: matchedBox.leftPercent,
-          topPercent: matchedBox.topPercent,
-          widthPercent: matchedBox.widthPercent,
-          heightPercent: matchedBox.heightPercent,
-        })
-      } else if (positions.length > 0) {
-        // Soft fallback: keep position near previous matched word without advancing tokenCursor
-        const lastPos = positions[positions.length - 1]
-        positions.push({
-          wordIndex: wIdx,
-          text: audioWord.p,
-          leftPercent: Math.min(92, lastPos.leftPercent + lastPos.widthPercent + 0.25),
-          topPercent: lastPos.topPercent,
-          widthPercent: Math.max(1.2, Math.min(6, normAudioWord.length * 0.55)),
-          heightPercent: lastPos.heightPercent,
+          wordIndex: resolvedWordIndex,
+          text: box.text,
+          leftPercent: box.leftPercent,
+          topPercent: box.topPercent,
+          widthPercent: box.widthPercent,
+          heightPercent: box.heightPercent,
         })
       }
     }
