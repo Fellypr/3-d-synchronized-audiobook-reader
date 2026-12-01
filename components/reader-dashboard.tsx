@@ -97,56 +97,65 @@ function HeroCard({
         </div>
 
         {/* 3D Hardcover Book Mockup */}
-        <div className="shrink-0 self-center py-1 sm:self-auto sm:py-2 sm:pr-2">
-          <div className="relative h-[201px] w-[132px] sm:h-60 sm:w-44 lg:h-54 lg:w-38 [perspective:1100px]">
+        <div className="shrink-0 self-center py-3 sm:self-auto sm:py-3 sm:pr-4">
+          <div
+            className="relative h-[201px] w-[132px] sm:h-60 sm:w-44 lg:h-54 lg:w-38"
+            style={{
+              perspective: '640px',
+              perspectiveOrigin: '25% -20%',
+            }}
+          >
             {/* Ground / Ambient Drop Shadow */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute -bottom-3 -left-3 right-2 h-8 rounded-full bg-black/55 blur-xl"
+              className="pointer-events-none absolute -bottom-4 -left-6 right-1 h-9 rounded-full bg-black/65 blur-xl"
             />
             <div
-              className="relative h-full w-full transition-transform duration-300 ease-out hover:[transform:rotateY(12deg)_rotateX(3deg)_translateY(-3px)]"
+              className="relative h-full w-full transition-transform duration-300 ease-out hover:[transform:rotateY(18deg)_rotateX(-5deg)_translateY(-3px)]"
               style={{
                 transformStyle: 'preserve-3d',
-                transform: 'rotateY(18deg) rotateX(6deg)',
+                transform: 'rotateY(26deg) rotateX(-7deg)',
+                filter: 'drop-shadow(-14px 16px 20px rgba(0, 0, 0, 0.55))',
               }}
             >
               {/* Back Cover */}
               <div
                 aria-hidden="true"
-                className="absolute inset-0 rounded-r-[4px] bg-[#b5bac2]"
-                style={{ transform: 'translateZ(-22px)' }}
+                className="absolute inset-0 rounded-r-[4px] rounded-l-[2px] border border-white/25 bg-[#9fa6b0]"
+                style={{ transform: 'translateZ(-26px)' }}
               />
 
               {/* Top Page Edges */}
               <div
                 aria-hidden="true"
-                className="absolute left-[2px] right-[3px] top-[3px] h-[22px] border-t border-black/15"
+                className="absolute left-[2px] right-[2px] top-[2px] h-[24px]"
                 style={{
                   transformOrigin: 'top center',
                   transform: 'rotateX(-90deg)',
                   background:
-                    'repeating-linear-gradient(to bottom, #e9ebef 0px, #e9ebef 2px, #d7dae0 2px, #d7dae0 3px)',
-                  boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.18)',
+                    'linear-gradient(180deg, #cfd3da 0%, #f4f5f7 45%, #e1e4e9 100%)',
+                  backgroundImage:
+                    'repeating-linear-gradient(to bottom, rgba(0,0,0,0.06) 0px, rgba(0,0,0,0.06) 1px, transparent 1px, transparent 3px), linear-gradient(180deg, #cfd3da 0%, #f4f5f7 45%, #e1e4e9 100%)',
+                  boxShadow: 'inset 0 2px 6px rgba(0,0,0,0.22), inset 2px 0 4px rgba(0,0,0,0.12)',
                 }}
               />
 
               {/* Left Spine */}
               <div
                 aria-hidden="true"
-                className="absolute bottom-0 left-0 top-0 w-[22px] rounded-l-[3px]"
+                className="absolute bottom-0 left-0 top-0 w-[26px] rounded-l-[4px]"
                 style={{
                   transformOrigin: 'left center',
-                  transform: 'rotateY(-90deg)',
+                  transform: 'rotateY(90deg)',
                   background:
-                    'linear-gradient(90deg, #9aa0a8 0%, #d2d6dc 38%, #eceef2 68%, #b3b9c2 100%)',
+                    'linear-gradient(90deg, #878d96 0%, #c8cdd4 32%, #eef0f4 64%, #aeb4bd 100%)',
                   boxShadow:
-                    'inset -2px 0 5px rgba(0,0,0,0.22), inset 1px 0 2px rgba(255,255,255,0.45)',
+                    'inset -2px 0 6px rgba(0,0,0,0.28), inset 1px 0 2px rgba(255,255,255,0.55)',
                 }}
               />
 
               {/* Front Cover */}
-              <div className="relative h-full w-full overflow-hidden rounded-r-[4px] rounded-l-[1px] bg-[#1a222d] shadow-[-6px_12px_24px_rgba(0,0,0,0.48)]">
+              <div className="relative h-full w-full overflow-hidden rounded-r-[4px] rounded-l-[1px] bg-[#1a222d]">
                 {book.coverUrl ? (
                   <img
                     src={book.coverUrl}
@@ -165,14 +174,14 @@ function HeroCard({
                   </div>
                 )}
 
-                {/* Hardcover spine crease & glossy edge highlight */}
+                {/* Hardcover spine crease & glossy specular lighting */}
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0"
                   style={{
                     background:
-                      'linear-gradient(90deg, rgba(0,0,0,0.32) 0%, rgba(255,255,255,0.28) 2.5%, rgba(0,0,0,0.14) 5.5%, rgba(255,255,255,0.06) 8%, transparent 16%)',
-                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), inset -1px 0 0 rgba(255,255,255,0.12)',
+                      'linear-gradient(90deg, rgba(0,0,0,0.4) 0%, rgba(255,255,255,0.34) 2.5%, rgba(0,0,0,0.2) 5.5%, rgba(255,255,255,0.08) 9%, transparent 18%), linear-gradient(120deg, rgba(255,255,255,0.12) 0%, transparent 42%, rgba(0,0,0,0.16) 100%)',
+                    boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.32), inset -1px 0 0 rgba(255,255,255,0.14)',
                   }}
                 />
               </div>
