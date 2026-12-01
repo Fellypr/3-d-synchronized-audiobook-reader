@@ -1702,7 +1702,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                         : undefined
                                     }
                                     className={`mr-[0.22em] inline rounded-[3px] text-left transition-all duration-150 ${
-                                      activePenColor ? 'cursor-crosshair' : ''
+                                      activePenColor ? 'cursor-crosshair' : 'cursor-pointer'
                                     } ${
                                       dimmed ? 'opacity-35' : ''
                                     } ${
