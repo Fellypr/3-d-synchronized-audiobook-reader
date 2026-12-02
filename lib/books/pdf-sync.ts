@@ -187,6 +187,7 @@ export async function mapPdfDocumentToWords(
     pageNumber: number
     tokens: PageTokenBox[]
     anchorIndex: number
+    hasOwnAnchor: boolean
   }> = []
 
   for (let pageNum = 1; pageNum <= numPages; pageNum++) {
@@ -248,6 +249,7 @@ export async function mapPdfDocumentToWords(
       pageNumber: pageNum,
       tokens: sortTokensInReadingOrder(rawTokens),
       anchorIndex: -1,
+      hasOwnAnchor: false,
     })
   }
 
@@ -257,6 +259,7 @@ export async function mapPdfDocumentToWords(
     const anchor = findPageAnchor(pageData[i].tokens, audioTokens, lastAnchor)
     if (anchor >= 0) {
       pageData[i].anchorIndex = anchor
+      pageData[i].hasOwnAnchor = pageData[i].tokens.length > 0
       lastAnchor = anchor
     }
   }
@@ -278,6 +281,17 @@ export async function mapPdfDocumentToWords(
   // Step 4: Establish definite page ranges and match individual word positions on each page
   for (let i = 0; i < pageData.length; i++) {
     const pageNum = pageData[i].pageNumber
+
+    if (pageData[i].tokens.length === 0 || !pageData[i].hasOwnAnchor) {
+      pageRanges.push({
+        pageNumber: pageNum,
+        startWordIndex: -1,
+        endWordIndex: -1,
+      })
+      pageWordPositions.set(pageNum, [])
+      continue
+    }
+
     const startWordIndex = pageData[i].anchorIndex
     let endWordIndex = words.length - 1
 

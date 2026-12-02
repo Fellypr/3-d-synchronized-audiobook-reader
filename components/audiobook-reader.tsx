@@ -112,6 +112,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [page, setPage] = useState(0)
   const [flip, setFlip] = useState(0)
   const [flipDirection, setFlipDirection] = useState<1 | -1>(1)
+  const [mobileManualSide, setMobileManualSide] = useState<'left' | 'right' | null>(null)
   const [isPageTurning, setIsPageTurning] = useState(false)
   const [swipeOffset, setSwipeOffset] = useState(0)
   const swipeStartRef = useRef<{ x: number; y: number; active: boolean; lockedHorizontal: boolean } | null>(null)
@@ -204,6 +205,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   // Identify whether the currently active spoken word is on the right side page
   const isMobileRightPage = useMemo(() => {
+    if (mobileManualSide !== null) {
+      return mobileManualSide === 'right'
+    }
     if (isSheetMode && pdfDoc && pdfPageRanges.length > 0) {
       const range = pdfPageRanges.find((r) => active >= r.startWordIndex && active <= r.endWordIndex)
       if (range) {
@@ -212,11 +216,18 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     }
     const rightSpreadStart = page * wordsPerPage * 2 + wordsPerPage
     return active >= rightSpreadStart
-  }, [active, isSheetMode, pdfDoc, pdfPageRanges, page, wordsPerPage])
+  }, [active, isSheetMode, mobileManualSide, pdfDoc, pdfPageRanges, page, wordsPerPage])
+
+  const currentMobilePageNum = isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1
+  const isCurrentMobileImageOnly =
+    isSheetMode && pdfDoc
+      ? (pdfPageRanges.find((r) => r.pageNumber === currentMobilePageNum)?.startWordIndex ?? 0) < 0
+      : false
 
   const syncReaderToTime = useCallback(
     (nextTime: number) => {
       if (!Number.isFinite(nextTime) || nextTime < 0) return
+      setMobileManualSide(null)
       const index = findWord(words, nextTime)
       setTime(nextTime)
       setActive(index)
@@ -239,6 +250,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     setTime(next)
     const index = findWord(words, next)
     setActive(index)
+    if (playing) setMobileManualSide(null)
     let nextPage: number
     if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
       const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
@@ -524,6 +536,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   }
 
   function seek(index: number, options?: { preservePause?: boolean }) {
+    if (!options?.preservePause) {
+      setMobileManualSide(null)
+    }
     const next = words[index]?.i ?? 0
     const wasPlaying = playing && !(audioRef.current?.paused ?? true)
     playbackSampleRef.current = null
@@ -544,16 +559,20 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const navigate = useCallback(
     (nextPage: number) => {
       const next = Math.max(0, Math.min(totalSpreads - 1, nextPage))
+      setMobileManualSide(null)
       setFlipDirection(next >= page ? 1 : -1)
       setPage(next)
       setFlip((value) => value + 1)
       if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
-        const targetPageNum = next * 2 + 1
-        const range = pdfPageRanges.find((r) => r.pageNumber === targetPageNum)
+        const leftPageNum = next * 2 + 1
+        const rightPageNum = next * 2 + 2
+        const range =
+          pdfPageRanges.find((r) => r.pageNumber === leftPageNum && r.startWordIndex >= 0) ??
+          pdfPageRanges.find((r) => r.pageNumber === rightPageNum && r.startWordIndex >= 0)
         if (range && words[range.startWordIndex]) {
           seek(range.startWordIndex, { preservePause: true })
-          return
         }
+        return
       }
       const index = next * wordsPerPage * 2
       if (words[index]) seek(index, { preservePause: true })
@@ -579,13 +598,16 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       setFlipDirection(direction)
       setPage(targetSpread)
       setFlip((value) => value + 1)
+      setMobileManualSide(targetSinglePage % 2 === 0 ? 'right' : 'left')
 
       if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
-        const range = pdfPageRanges.find((r) => r.pageNumber === targetSinglePage)
+        const range = pdfPageRanges.find(
+          (r) => r.pageNumber === targetSinglePage && r.startWordIndex >= 0
+        )
         if (range && words[range.startWordIndex]) {
           seek(range.startWordIndex, { preservePause: true })
-          return
         }
+        return
       }
       const index = (targetSinglePage - 1) * wordsPerPage
       if (words[index]) seek(index, { preservePause: true })
@@ -596,13 +618,30 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   const handleSelectPageFromIndex = useCallback(
     (pageNumber: number) => {
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
       const targetSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((pageNumber - 1) / 2)))
-      navigate(targetSpread)
+      if (isMobile) {
+        setFlipDirection(targetSpread >= page ? 1 : -1)
+        setPage(targetSpread)
+        setFlip((value) => value + 1)
+        setMobileManualSide(pageNumber % 2 === 0 ? 'right' : 'left')
+        if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+          const range = pdfPageRanges.find(
+            (r) => r.pageNumber === pageNumber && r.startWordIndex >= 0
+          )
+          if (range && words[range.startWordIndex]) {
+            seek(range.startWordIndex, { preservePause: true })
+          }
+        }
+      } else {
+        navigate(targetSpread)
+      }
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
         setIndexOpen(false)
       }
     },
-    [navigate, totalSpreads]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [navigate, page, pdfDoc, pdfPageRanges, totalSpreads, viewMode, words]
   )
 
   // Carregar marcadores salvos do livro
@@ -1957,7 +1996,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             Páginas {page * 2 + 1}–{Math.min(page * 2 + 2, totalPages)} de {totalPages}
           </span>
           <span className="md:hidden">
-            Página {isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1} de {totalPages}
+            Página {currentMobilePageNum} de {totalPages}{isCurrentMobileImageOnly ? ' · Ilustração' : ''}
           </span>
         </div>
       )}
