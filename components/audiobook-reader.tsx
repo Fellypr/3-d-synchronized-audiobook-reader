@@ -113,6 +113,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [flip, setFlip] = useState(0)
   const [flipDirection, setFlipDirection] = useState<1 | -1>(1)
   const [mobileManualSide, setMobileManualSide] = useState<'left' | 'right' | null>(null)
+  const [mobileAutoPausedOnImage, setMobileAutoPausedOnImage] = useState(false)
+  const mobileAutoPausedOnImageRef = useRef(false)
+  mobileAutoPausedOnImageRef.current = mobileAutoPausedOnImage
   const [isPageTurning, setIsPageTurning] = useState(false)
   const [swipeOffset, setSwipeOffset] = useState(0)
   const swipeStartRef = useRef<{ x: number; y: number; active: boolean; lockedHorizontal: boolean } | null>(null)
@@ -250,6 +253,28 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     setTime(next)
     const index = findWord(words, next)
     setActive(index)
+
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
+    if (isMobile && playing && pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+      const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
+      const targetPageNum = range?.pageNumber ?? currentMobilePageNum
+      if (targetPageNum > currentMobilePageNum + 1) {
+        const nextSinglePage = currentMobilePageNum + 1
+        const nextPageRange = pdfPageRanges.find((r) => r.pageNumber === nextSinglePage)
+        if (nextPageRange && nextPageRange.startWordIndex < 0) {
+          audioRef.current?.pause()
+          setPlaying(false)
+          setMobileAutoPausedOnImage(true)
+          const imageSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((nextSinglePage - 1) / 2)))
+          setFlipDirection(1)
+          setPage(imageSpread)
+          setFlip((value) => value + 1)
+          setMobileManualSide(nextSinglePage % 2 === 0 ? 'right' : 'left')
+          return
+        }
+      }
+    }
+
     if (playing) setMobileManualSide(null)
     let nextPage: number
     if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
@@ -266,7 +291,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       setFlip((value) => value + 1)
     }
     if (playing) rafRef.current = requestAnimationFrame(tick)
-  }, [duration, page, pdfDoc, pdfPageRanges, playing, speed, time, totalSpreads, viewMode, words, wordsPerPage])
+  }, [currentMobilePageNum, duration, page, pdfDoc, pdfPageRanges, playing, speed, time, totalSpreads, viewMode, words, wordsPerPage])
 
   useEffect(() => {
     if (playing) rafRef.current = requestAnimationFrame(tick)
@@ -535,16 +560,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     })
   }
 
-  function seek(index: number, options?: { preservePause?: boolean }) {
+  function seek(index: number, options?: { preservePause?: boolean; forcePlay?: boolean }) {
     if (!options?.preservePause) {
       setMobileManualSide(null)
+      setMobileAutoPausedOnImage(false)
     }
     const next = words[index]?.i ?? 0
     const wasPlaying = playing && !(audioRef.current?.paused ?? true)
     playbackSampleRef.current = null
     if (audioRef.current) {
       audioRef.current.currentTime = next
-      if (audioUrl && (!options?.preservePause || wasPlaying)) {
+      if (audioUrl && (options?.forcePlay || !options?.preservePause || wasPlaying)) {
         void audioRef.current.play().then(() => setPlaying(true)).catch(() => setPlaying(false))
       } else {
         setTime(next)
@@ -605,12 +631,25 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           (r) => r.pageNumber === targetSinglePage && r.startWordIndex >= 0
         )
         if (range && words[range.startWordIndex]) {
-          seek(range.startWordIndex, { preservePause: true })
+          const shouldResumeFromImage = mobileAutoPausedOnImageRef.current
+          setMobileAutoPausedOnImage(false)
+          seek(range.startWordIndex, shouldResumeFromImage ? { forcePlay: true } : { preservePause: true })
+        } else {
+          // Image-only page on mobile: pause audio if currently playing and stay on the illustration
+          if (playing && !(audioRef.current?.paused ?? true)) {
+            audioRef.current?.pause()
+            setPlaying(false)
+            setMobileAutoPausedOnImage(true)
+          }
         }
         return
       }
       const index = (targetSinglePage - 1) * wordsPerPage
-      if (words[index]) seek(index, { preservePause: true })
+      if (words[index]) {
+        const shouldResumeFromImage = mobileAutoPausedOnImageRef.current
+        setMobileAutoPausedOnImage(false)
+        seek(index, shouldResumeFromImage ? { forcePlay: true } : { preservePause: true })
+      }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [isMobileRightPage, navigate, page, pdfDoc, pdfPageRanges, playing, totalPages, totalSpreads, viewMode, words, wordsPerPage]
@@ -1954,8 +1993,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         {!focusMode && (
           <div className="mx-auto mt-3 sm:mt-5 mb-2 flex w-full max-w-[1120px] items-center justify-between text-xs text-[#9aa6b6]">
             <button
-              onClick={() => navigate(page - 1)}
-              disabled={page === 0}
+              onClick={() => navigateByViewport(-1)}
+              disabled={page === 0 && !isMobileRightPage}
               className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
             >
               <ChevronLeft className="size-4" />
@@ -1965,13 +2004,13 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             <span className="font-medium text-amber-400/90 text-[11px] sm:text-xs">
               <span className="hidden sm:inline">Páginas {page * 2 + 1}–{Math.min(page * 2 + 2, totalPages)} de {totalPages}</span>
               <span className="sm:hidden">
-                Página {isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1} de {totalPages}
+                Página {currentMobilePageNum} de {totalPages}{isCurrentMobileImageOnly ? ' · Ilustração' : ''}
               </span>
             </span>
 
             <button
-              onClick={() => navigate(page + 1)}
-              disabled={page >= totalSpreads - 1}
+              onClick={() => navigateByViewport(1)}
+              disabled={page >= totalSpreads - 1 && (isMobileRightPage || page * 2 + 1 >= totalPages)}
               className="flex items-center gap-1 rounded-full px-3 py-1.5 sm:px-4 sm:py-2 border border-white/10 bg-white/5 hover:bg-white/10 disabled:opacity-30 disabled:pointer-events-none transition-colors"
             >
               <span>Próxima</span>
