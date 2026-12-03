@@ -45,6 +45,7 @@ import { TraditionalPlayer } from '@/components/audio-player/traditional-player'
 import { CompactPlayer } from '@/components/audio-player/compact-player'
 import { FocusPlayer } from '@/components/audio-player/focus-player'
 import { useAudioPlayerController } from '@/hooks/use-audio-player-controller'
+import { useFullscreen } from '@/hooks/use-fullscreen'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
 
 type Word = { p: string; i: number; f: number }
@@ -105,6 +106,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [focusPlayerOpen, setFocusPlayerOpen] = useState(false)
   const [focusControlsHovered, setFocusControlsHovered] = useState(false)
   const [focusControlsDimmed, setFocusControlsDimmed] = useState(false)
+  const { isFullscreen, enter: enterFullscreen, exit: exitFullscreen } = useFullscreen()
+  const wasFullscreenRef = useRef(false)
   const [dragRange, setDragRange] = useState<{ start: number; end: number } | null>(null)
   const dragRangeRef = useRef<{ start: number; end: number } | null>(null)
   dragRangeRef.current = dragRange
@@ -918,22 +921,42 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   )
 
   const enterFocusMode = useCallback(() => {
+    // Must run synchronously within the click gesture for the browser to allow fullscreen
+    void enterFullscreen()
     setHighlighterOpen(false)
     setFocusToolbarOpen(false)
     setFocusPlayerOpen(false)
     setFocusControlsHovered(false)
     setFocusControlsDimmed(false)
     setFocusMode(true)
-  }, [])
+  }, [enterFullscreen])
 
   const exitFocusMode = useCallback(() => {
+    void exitFullscreen()
     setFocusMode(false)
     setFocusToolbarOpen(false)
     setFocusPlayerOpen(false)
     setFocusControlsHovered(false)
     setFocusControlsDimmed(false)
     setHighlighterOpen(false)
-  }, [])
+  }, [exitFullscreen])
+
+  // Keep Focus Mode in sync when the user leaves fullscreen via browser (Esc / F11)
+  useEffect(() => {
+    if (isFullscreen) {
+      wasFullscreenRef.current = true
+    } else if (wasFullscreenRef.current) {
+      wasFullscreenRef.current = false
+      if (focusMode) exitFocusMode()
+    }
+  }, [exitFocusMode, focusMode, isFullscreen])
+
+  // Leave fullscreen if the reader unmounts (e.g. navigating back to the library)
+  useEffect(() => {
+    return () => {
+      void exitFullscreen()
+    }
+  }, [exitFullscreen])
 
   // Dim Focus Mode floating handles after 3 seconds while audio is playing
   useEffect(() => {
@@ -2145,8 +2168,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                 <button
                   type="button"
                   onClick={exitFocusMode}
-                  aria-label="Sair do modo foco"
-                  title="Sair do modo foco"
+                  aria-label={isFullscreen ? 'Sair do modo foco e da tela cheia' : 'Sair do modo foco'}
+                  title={isFullscreen ? 'Sair do modo foco e da tela cheia (Esc)' : 'Sair do modo foco'}
                   className="flex size-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-[#f4f1eb] hover:bg-white/15 transition-all"
                 >
                   <LogOut className="size-4" />
