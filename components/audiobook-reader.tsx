@@ -1299,7 +1299,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   }
 
   const textColors = theme === 'night' ? 'text-[#ece7dd]' : 'text-[#24211c]'
-  const pageBg = theme === 'night' ? 'bg-[#141519]' : theme === 'light' ? 'bg-[#fcfbf7]' : 'bg-[#f6f0e4]'
+  const pageBg = theme === 'night' ? 'bg-[#141519]' : theme === 'light' ? 'bg-[#fcfaf5]' : 'bg-[#f3e6d0]'
 
   function handleAudioLoadedMetadata(event: React.SyntheticEvent<HTMLAudioElement>) {
     const audio = event.currentTarget
@@ -1915,30 +1915,58 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
             <div className="pointer-events-none absolute -inset-x-6 bottom-[-22px] h-14 rounded-[50%] bg-black/80 blur-2xl opacity-90" />
           )}
 
-          {/* Satin Ribbon Bookmark Hanging from Top Spine (Desktop) */}
+          {/* Satin Ribbon Bookmark Hanging from Top Spine (Desktop Center, Mobile Left Fold) */}
           {!focusMode && (
-            <div className="pointer-events-none absolute -top-1 left-1/2 -translate-x-1/2 z-30 hidden md:block">
-              <div className="relative h-20 w-3.5 bg-gradient-to-b from-[#8f251a] via-[#c23b2e] to-[#8f251a] shadow-lg rounded-b-sm border-x border-[#ff8b80]/20" />
+            <div className="pointer-events-none absolute top-0 left-2.5 z-30 md:left-1/2 md:-translate-x-1/2">
+              <div className="book-ribbon-3d h-16 w-4 md:h-20 md:w-4" />
             </div>
           )}
 
-          {/* Hardcover Casing & Multi-layered Fore-edge Page Stack */}
+          {/* Hardcover Casing & Multi-layered Fore-edge Page Stack (Figma 117:434) */}
           <div
             className={
               focusMode
                 ? 'relative h-full w-full'
-                : 'relative book-3d-hardcover rounded-lg sm:rounded-xl p-1.5 sm:p-2.5 md:p-3.5'
+                : 'relative book-3d-hardcover rounded-r-xl rounded-l-[4px] md:rounded-xl pl-0 pr-3.5 pb-2.5 pt-1 md:px-4 md:py-3'
             }
           >
+            {/* Left Fore-edge Page Stack (Desktop Open Book) */}
+            {!focusMode && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-3 left-1.5 z-10 hidden w-2.5 rounded-l-[2px] md:block ${
+                  theme === 'night' ? 'book-fore-edge-night' : 'book-fore-edge-left'
+                }`}
+              />
+            )}
+
+            {/* Right Fore-edge Page Stack (Desktop Open Book & Mobile Folded Book) */}
+            {!focusMode && (
+              <div
+                aria-hidden="true"
+                className={`pointer-events-none absolute inset-y-1.5 right-1 z-10 w-2.5 rounded-r-[2px] md:inset-y-3 md:right-1.5 ${
+                  theme === 'night' ? 'book-fore-edge-night' : 'book-fore-edge-right'
+                }`}
+              />
+            )}
+
+            {/* Folded Book Left Spine Shadow (Mobile) */}
+            {!focusMode && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-y-0 left-0 z-20 w-10 book-folded-spine-mobile md:hidden"
+              />
+            )}
+
             {/* 3D Spine Gutter Depression (Desktop) */}
-            <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 hidden w-12 -translate-x-1/2 book-spine-shadow-3d md:block" />
+            <div className="pointer-events-none absolute inset-y-0 left-1/2 z-20 hidden w-14 -translate-x-1/2 book-spine-shadow-3d md:block" />
 
             {/* Book Body (Spread on Desktop, Active Single Page on Mobile) */}
             <div
               className={
                 focusMode
                   ? 'relative grid h-full w-full grid-cols-1 overflow-y-auto [perspective:2000px] md:grid-cols-2 md:gap-[2px]'
-                  : 'relative grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-[3px] [perspective:2000px] md:grid-cols-2 md:gap-[2px]'
+                  : 'relative grid min-h-[540px] sm:min-h-[640px] md:min-h-[760px] grid-cols-1 overflow-hidden rounded-r-[4px] md:rounded-[3px] [perspective:2000px] md:grid-cols-2 md:gap-[1px]'
               }
             >
               {/* Realistic 3D Page-Turn Leaf Overlay (Desktop Spread & Mobile Single Page) */}

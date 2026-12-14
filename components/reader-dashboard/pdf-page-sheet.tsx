@@ -122,8 +122,9 @@ export function PdfPageSheet({
         const context = canvas.getContext('2d')
         if (!context) return
 
-        // Fill background according to book theme
-        context.fillStyle = theme === 'night' ? '#141519' : theme === 'sepia' ? '#f6f0e4' : '#ffffff'
+        // Always fill canvas with pure white so mix-blend-multiply (sepia/light)
+        // makes the PDF page background 100% transparent and seamlessly inherits the book paper color
+        context.fillStyle = '#ffffff'
         context.fillRect(0, 0, canvas.width, canvas.height)
 
         context.imageSmoothingEnabled = true
@@ -166,14 +167,18 @@ export function PdfPageSheet({
     theme === 'night'
       ? 'invert(0.92) hue-rotate(180deg) brightness(0.92) contrast(0.95)'
       : theme === 'sepia'
-      ? 'sepia(0.2) contrast(1.02)'
+      ? 'contrast(1.03)'
       : 'none'
 
+  const canvasBlendClass = theme === 'night' ? 'mix-blend-screen' : 'mix-blend-multiply'
+
   const pageBg =
-    theme === 'night' ? 'bg-[#141519]' : theme === 'light' ? 'bg-white' : 'bg-[#f6f0e4]'
+    theme === 'night' ? 'bg-[#141519]' : theme === 'light' ? 'bg-[#fcfaf5]' : 'bg-[#f3e6d0]'
 
   const curveClass =
-    side === 'left' ? 'book-page-curve-left rounded-l-sm' : 'book-page-curve-right rounded-r-sm'
+    side === 'left'
+      ? 'book-page-curve-right md:book-page-curve-left rounded-r-[3px] md:rounded-r-none md:rounded-l-[3px]'
+      : 'book-page-curve-right rounded-r-[3px]'
 
   const mobileVisibilityClass =
     isMobileActive !== undefined
@@ -230,7 +235,7 @@ export function PdfPageSheet({
             height: pageDimensions ? `${pageDimensions.height}px` : '100%',
             filter: canvasThemeFilter,
           }}
-          className="block transition-[filter] duration-200"
+          className={`block transition-[filter] duration-200 ${canvasBlendClass}`}
         />
 
         {/* Camada interativa de sincronização de palavras sobre o Canvas */}
