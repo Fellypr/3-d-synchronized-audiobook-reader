@@ -27,11 +27,19 @@ export async function GET(request: Request) {
   if (!user) return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 })
 
   const searchParams = new URL(request.url).searchParams
-  const ownedBook = await findOwnedBook(
-    user.id,
-    searchParams.get('bookId')?.trim(),
-    searchParams.get('bookName')?.trim(),
-  )
+  const bookId = searchParams.get('bookId')?.trim()
+  const bookName = searchParams.get('bookName')?.trim()
+
+  if (!bookId && !bookName) {
+    const rows = await db
+      .select()
+      .from(audiobookProgress)
+      .where(eq(audiobookProgress.userId, user.id))
+      .orderBy(desc(audiobookProgress.updatedAt))
+    return NextResponse.json({ progress: rows })
+  }
+
+  const ownedBook = await findOwnedBook(user.id, bookId, bookName)
   if (!ownedBook) return NextResponse.json({ error: 'Livro não encontrado.' }, { status: 404 })
 
   let [saved] = await db.select().from(audiobookProgress).where(

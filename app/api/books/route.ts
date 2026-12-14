@@ -13,31 +13,50 @@ async function getSession() {
   return auth.api.getSession({ headers: await headers() })
 }
 
+function resolveBookUrls<T extends { audioUrl: string; jsonUrl: string; pdfUrl: string | null }>(row: T): T {
+  return {
+    ...row,
+    audioUrl:
+      row.audioUrl.startsWith('http://') || row.audioUrl.startsWith('https://')
+        ? row.audioUrl
+        : `/api/books/file?pathname=${encodeURIComponent(row.audioUrl)}`,
+    jsonUrl:
+      row.jsonUrl.startsWith('http://') || row.jsonUrl.startsWith('https://')
+        ? row.jsonUrl
+        : `/api/books/file?pathname=${encodeURIComponent(row.jsonUrl)}`,
+    pdfUrl: row.pdfUrl
+      ? row.pdfUrl.startsWith('http://') || row.pdfUrl.startsWith('https://')
+        ? row.pdfUrl
+        : `/api/books/file?pathname=${encodeURIComponent(row.pdfUrl)}`
+      : null,
+  }
+}
+
 export async function GET(request: Request) {
   const session = await getSession()
   if (!session?.user) return NextResponse.json({ error: 'Não autorizado.' }, { status: 401 })
   await ensureBookAccentColumn()
   const bookId = new URL(request.url).searchParams.get('id')
-  const [latest] = await db.select().from(book).where(bookId
-    ? and(eq(book.userId, session.user.id), eq(book.id, bookId))
-    : eq(book.userId, session.user.id),
-  ).orderBy(desc(book.updatedAt)).limit(1)
-  if (!latest) return NextResponse.json({ book: null })
+
+  if (bookId) {
+    const [found] = await db
+      .select()
+      .from(book)
+      .where(and(eq(book.userId, session.user.id), eq(book.id, bookId)))
+      .orderBy(desc(book.updatedAt))
+      .limit(1)
+    return NextResponse.json({ book: found ? resolveBookUrls(found) : null })
+  }
+
+  const rows = await db
+    .select()
+    .from(book)
+    .where(eq(book.userId, session.user.id))
+    .orderBy(desc(book.updatedAt))
+  const resolvedBooks = rows.map(resolveBookUrls)
   return NextResponse.json({
-    book: {
-      ...latest,
-      audioUrl: latest.audioUrl.startsWith('http://') || latest.audioUrl.startsWith('https://')
-        ? latest.audioUrl
-        : `/api/books/file?pathname=${encodeURIComponent(latest.audioUrl)}`,
-      jsonUrl: latest.jsonUrl.startsWith('http://') || latest.jsonUrl.startsWith('https://')
-        ? latest.jsonUrl
-        : `/api/books/file?pathname=${encodeURIComponent(latest.jsonUrl)}`,
-      pdfUrl: latest.pdfUrl
-        ? (latest.pdfUrl.startsWith('http://') || latest.pdfUrl.startsWith('https://')
-          ? latest.pdfUrl
-          : `/api/books/file?pathname=${encodeURIComponent(latest.pdfUrl)}`)
-        : null,
-    },
+    books: resolvedBooks,
+    book: resolvedBooks[0] ?? null,
   })
 }
 
