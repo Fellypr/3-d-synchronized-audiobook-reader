@@ -28,6 +28,7 @@ import {
   extractRangeAnchor,
   extractTextAnchor,
   findActiveChapterAndSection,
+  resolveBookmarkRange,
   resolveBookmarkWordIndex,
 } from '@/lib/books/bookmark-anchor'
 import type { BookIndexItem } from '@/types/book-index'
@@ -51,6 +52,7 @@ import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
 type Word = { p: string; i: number; f: number }
 
 const PLAYER_MODE_STORAGE_KEY = 'auditeca_player_mode_preference'
+const TIME_UI_THROTTLE_MS = 160
 
 const demoText = ``
 
@@ -69,7 +71,7 @@ function findWord(words: Word[], time: number) {
       lo = mid + 1
     } else hi = mid - 1
   }
-  return words[answer]?.f >= time ? answer : answer
+  return answer
 }
 
 function storageKey(prefix: string, bookName: string) {
@@ -140,6 +142,19 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const pendingAudioRef = useRef<File | null>(null)
   const pendingJsonRef = useRef<File | null>(null)
   const rafRef = useRef<number | null>(null)
+  const activeRef = useRef(active)
+  activeRef.current = active
+  const pageRef = useRef(page)
+  pageRef.current = page
+  const playingRef = useRef(playing)
+  playingRef.current = playing
+  const mobileManualSideRef = useRef(mobileManualSide)
+  mobileManualSideRef.current = mobileManualSide
+  const timeRef = useRef(time)
+  const lastUiTimeRef = useRef(time)
+  const lastTimeUiUpdateRef = useRef(0)
+  const lastTickWallTimeRef = useRef<number | null>(null)
+  const lastPageSyncWordRef = useRef(-1)
   const restoredBookRef = useRef<string | null>(null)
   const storageHydratedRef = useRef(false)
   const listenedSecondsRef = useRef(0)
@@ -225,6 +240,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   }, [active, isSheetMode, mobileManualSide, pdfDoc, pdfPageRanges, page, wordsPerPage])
 
   const currentMobilePageNum = isMobileRightPage ? Math.min(page * 2 + 2, totalPages) : page * 2 + 1
+  const currentMobilePageNumRef = useRef(currentMobilePageNum)
+  currentMobilePageNumRef.current = currentMobilePageNum
   const isCurrentMobileImageOnly =
     isSheetMode && pdfDoc
       ? (pdfPageRanges.find((r) => r.pageNumber === currentMobilePageNum)?.startWordIndex ?? 0) < 0
@@ -233,73 +250,149 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const syncReaderToTime = useCallback(
     (nextTime: number) => {
       if (!Number.isFinite(nextTime) || nextTime < 0) return
-      setMobileManualSide(null)
+      if (mobileManualSideRef.current !== null) {
+        mobileManualSideRef.current = null
+        setMobileManualSide(null)
+      }
       const index = findWord(words, nextTime)
+      timeRef.current = nextTime
+      lastUiTimeRef.current = nextTime
+      lastTimeUiUpdateRef.current = performance.now()
       setTime(nextTime)
-      setActive(index)
+      if (index !== activeRef.current) {
+        activeRef.current = index
+        setActive(index)
+      }
+      let targetSpread: number
       if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
         const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
         const targetPageNum = range
           ? range.pageNumber
           : Math.min(pdfDoc.numPages, Math.floor((index / Math.max(1, words.length)) * pdfDoc.numPages) + 1)
-        const targetSpread = Math.min(totalSpreads - 1, Math.floor((targetPageNum - 1) / 2))
-        setPage(targetSpread)
+        targetSpread = Math.min(totalSpreads - 1, Math.floor((targetPageNum - 1) / 2))
       } else {
-        setPage(Math.min(totalSpreads - 1, Math.floor(index / (wordsPerPage * 2))))
+        targetSpread = Math.min(totalSpreads - 1, Math.floor(index / (wordsPerPage * 2)))
+      }
+      if (targetSpread !== pageRef.current) {
+        pageRef.current = targetSpread
+        setPage(targetSpread)
       }
     },
     [pdfDoc, pdfPageRanges, totalSpreads, viewMode, words, wordsPerPage]
   )
 
   const tick = useCallback(() => {
-    const next = audioRef.current ? audioRef.current.currentTime : Math.min(duration, time + 0.045 * speed)
-    setTime(next)
-    const index = findWord(words, next)
-    setActive(index)
+    const now = performance.now()
+    const audio = audioRef.current
+    let next: number
+    if (audio && audioUrl) {
+      next = audio.currentTime
+    } else {
+      const elapsedSec =
+        lastTickWallTimeRef.current !== null
+          ? Math.min(0.25, Math.max(0, (now - lastTickWallTimeRef.current) / 1000))
+          : 0
+      next = Math.min(duration, timeRef.current + elapsedSec * speed)
+    }
+    lastTickWallTimeRef.current = now
+    timeRef.current = next
 
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
-    if (isMobile && playing && pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
-      const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
-      const targetPageNum = range?.pageNumber ?? currentMobilePageNum
-      if (targetPageNum > currentMobilePageNum + 1) {
-        const nextSinglePage = currentMobilePageNum + 1
-        const nextPageRange = pdfPageRanges.find((r) => r.pageNumber === nextSinglePage)
-        if (nextPageRange && nextPageRange.startWordIndex < 0) {
-          audioRef.current?.pause()
-          setPlaying(false)
-          setMobileAutoPausedOnImage(true)
-          const imageSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((nextSinglePage - 1) / 2)))
-          setFlipDirection(1)
-          setPage(imageSpread)
-          setFlip((value) => value + 1)
-          setMobileManualSide(nextSinglePage % 2 === 0 ? 'right' : 'left')
-          return
+    const index = findWord(words, next)
+    const wordChanged = index !== activeRef.current
+    if (wordChanged) {
+      activeRef.current = index
+      setActive(index)
+    }
+
+    if (
+      now - lastTimeUiUpdateRef.current >= TIME_UI_THROTTLE_MS &&
+      Math.abs(next - lastUiTimeRef.current) >= 0.001
+    ) {
+      lastTimeUiUpdateRef.current = now
+      lastUiTimeRef.current = next
+      setTime(next)
+    }
+
+    const needsPageCheck = wordChanged || lastPageSyncWordRef.current !== index
+    if (needsPageCheck) {
+      lastPageSyncWordRef.current = index
+      const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
+      if (isMobile && playingRef.current && pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+        const currentMobilePage = currentMobilePageNumRef.current
+        const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
+        const targetPageNum = range?.pageNumber ?? currentMobilePage
+        if (targetPageNum > currentMobilePage + 1) {
+          const nextSinglePage = currentMobilePage + 1
+          const nextPageRange = pdfPageRanges.find((r) => r.pageNumber === nextSinglePage)
+          if (nextPageRange && nextPageRange.startWordIndex < 0) {
+            audioRef.current?.pause()
+            playingRef.current = false
+            lastTimeUiUpdateRef.current = now
+            lastUiTimeRef.current = next
+            setTime(next)
+            setPlaying(false)
+            setMobileAutoPausedOnImage(true)
+            const imageSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((nextSinglePage - 1) / 2)))
+            setFlipDirection(1)
+            pageRef.current = imageSpread
+            setPage(imageSpread)
+            setFlip((value) => value + 1)
+            const side: 'left' | 'right' = nextSinglePage % 2 === 0 ? 'right' : 'left'
+            mobileManualSideRef.current = side
+            setMobileManualSide(side)
+            return
+          }
         }
       }
     }
 
-    if (playing) setMobileManualSide(null)
-    let nextPage: number
-    if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
-      const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
-      const targetPageNum = range
-        ? range.pageNumber
-        : Math.min(pdfDoc.numPages, Math.floor((index / Math.max(1, words.length)) * pdfDoc.numPages) + 1)
-      nextPage = Math.min(totalSpreads - 1, Math.floor((targetPageNum - 1) / 2))
-    } else {
-      nextPage = Math.min(totalSpreads - 1, Math.floor(index / (wordsPerPage * 2)))
+    if (playingRef.current && mobileManualSideRef.current !== null) {
+      mobileManualSideRef.current = null
+      setMobileManualSide(null)
     }
-    if (nextPage !== page) {
-      setPage(nextPage)
-      setFlip((value) => value + 1)
+
+    if (needsPageCheck) {
+      let nextPage: number
+      if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+        const range = pdfPageRanges.find((r) => index >= r.startWordIndex && index <= r.endWordIndex)
+        const targetPageNum = range
+          ? range.pageNumber
+          : Math.min(pdfDoc.numPages, Math.floor((index / Math.max(1, words.length)) * pdfDoc.numPages) + 1)
+        nextPage = Math.min(totalSpreads - 1, Math.floor((targetPageNum - 1) / 2))
+      } else {
+        nextPage = Math.min(totalSpreads - 1, Math.floor(index / (wordsPerPage * 2)))
+      }
+      if (nextPage !== pageRef.current) {
+        pageRef.current = nextPage
+        setPage(nextPage)
+        setFlip((value) => value + 1)
+      }
     }
-    if (playing) rafRef.current = requestAnimationFrame(tick)
-  }, [currentMobilePageNum, duration, page, pdfDoc, pdfPageRanges, playing, speed, time, totalSpreads, viewMode, words, wordsPerPage])
+
+    if (playingRef.current) {
+      rafRef.current = requestAnimationFrame(tick)
+    }
+  }, [audioUrl, duration, pdfDoc, pdfPageRanges, speed, totalSpreads, viewMode, words, wordsPerPage])
 
   useEffect(() => {
-    if (playing) rafRef.current = requestAnimationFrame(tick)
+    playingRef.current = playing
+    if (!playing) {
+      lastTickWallTimeRef.current = null
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
+      return
+    }
+
+    lastTickWallTimeRef.current = performance.now()
+    lastPageSyncWordRef.current = -1
+    rafRef.current = requestAnimationFrame(tick)
     return () => {
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current)
+        rafRef.current = null
+      }
     }
   }, [playing, tick])
 
@@ -324,10 +417,39 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         setPdfDoc(doc)
 
         if (words.length > 0) {
-          const { pageRanges, pageWordPositions } = await mapPdfDocumentToWords(doc, words)
+          const syncToMappedRanges = (ranges: PageWordRange[]) => {
+            if (mobileAutoPausedOnImageRef.current) return
+            const activeIdx = activeRef.current
+            const matchedRange = ranges.find(
+              (r) => activeIdx >= r.startWordIndex && activeIdx <= r.endWordIndex
+            )
+            if (!matchedRange) return
+            const targetSpread = Math.max(
+              0,
+              Math.min(Math.ceil(doc.numPages / 2) - 1, Math.floor((matchedRange.pageNumber - 1) / 2))
+            )
+            if (targetSpread !== pageRef.current) {
+              pageRef.current = targetSpread
+              setPage(targetSpread)
+            }
+            if (mobileManualSideRef.current !== null) {
+              mobileManualSideRef.current = null
+              setMobileManualSide(null)
+            }
+          }
+
+          const { pageRanges, pageWordPositions } = await mapPdfDocumentToWords(doc, words, {
+            onPartialUpdate: (partial) => {
+              if (cancelled) return
+              setPdfPageRanges(partial.pageRanges)
+              setPdfWordPositions(partial.pageWordPositions)
+              syncToMappedRanges(partial.pageRanges)
+            },
+          })
           if (!cancelled) {
             setPdfPageRanges(pageRanges)
             setPdfWordPositions(pageWordPositions)
+            syncToMappedRanges(pageRanges)
           }
         }
       } catch (err) {
@@ -499,6 +621,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const saveProgress = useCallback(
     (nextTime: number) => {
       const safeTime = Math.max(0, audioDuration ? Math.min(nextTime, audioDuration) : nextTime)
+      timeRef.current = safeTime
+      lastUiTimeRef.current = safeTime
+      lastTimeUiUpdateRef.current = performance.now()
       setTime(safeTime)
       try {
         localStorage.setItem(progressKey, String(safeTime))
@@ -528,7 +653,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     if (audio && !audio.paused) {
       audio.pause()
     }
-    const currentTime = audio?.currentTime ?? time
+    const currentTime = audio?.currentTime ?? timeRef.current
     saveProgress(currentTime)
     router.push('/')
   }
@@ -565,12 +690,16 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   function seek(index: number, options?: { preservePause?: boolean; forcePlay?: boolean }) {
     if (!options?.preservePause) {
+      mobileManualSideRef.current = null
       setMobileManualSide(null)
       setMobileAutoPausedOnImage(false)
     }
     const next = words[index]?.i ?? 0
     const wasPlaying = playing && !(audioRef.current?.paused ?? true)
     playbackSampleRef.current = null
+    timeRef.current = next
+    lastUiTimeRef.current = next
+    lastTimeUiUpdateRef.current = performance.now()
     if (audioRef.current) {
       audioRef.current.currentTime = next
       if (audioUrl && (options?.forcePlay || !options?.preservePause || wasPlaying)) {
@@ -582,6 +711,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       setTime(next)
     }
     saveProgress(next)
+    activeRef.current = index
     setActive(index)
   }
 
@@ -732,7 +862,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           selectedText: selectedText || `Página ${currentPage}`,
           textPrefix,
           textSuffix,
-          audioTimeSeconds: audioUrl ? time : null,
+          audioTimeSeconds: audioUrl ? timeRef.current : null,
         }),
       })
 
@@ -749,7 +879,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     } finally {
       setIsSavingBookmark(false)
     }
-  }, [active, audioUrl, bookId, isSavingBookmark, outlineItems, page, time, title, words])
+  }, [active, audioUrl, bookId, isSavingBookmark, outlineItems, page, title, words])
 
   const handleSelectBookmark = useCallback(
     (bookmark: BookmarkItem) => {
@@ -760,7 +890,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       if (audioRef.current && audioUrl) {
         audioRef.current.currentTime = targetAudioTime
       }
+      timeRef.current = targetAudioTime
+      lastUiTimeRef.current = targetAudioTime
+      lastTimeUiUpdateRef.current = performance.now()
       setTime(targetAudioTime)
+      activeRef.current = targetWordIndex
       setActive(targetWordIndex)
 
       // Recalcula a página/spread atual com base na âncora ou fallback
@@ -776,9 +910,13 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
       const targetSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((targetPage - 1) / 2)))
       setFlip(targetSpread > page ? 1 : -1)
+      pageRef.current = targetSpread
       setPage(targetSpread)
 
       if (typeof window !== 'undefined' && window.innerWidth < 768) {
+        const targetSide: 'left' | 'right' = targetPage % 2 === 0 ? 'right' : 'left'
+        mobileManualSideRef.current = targetSide
+        setMobileManualSide(targetSide)
         setIndexOpen(false)
       }
     },
@@ -817,7 +955,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       const minIdx = Math.min(startIdx, endIdx)
       const maxIdx = Math.max(startIdx, endIdx)
       const cat = getCategoryConfig(categoryId)
-      const currentPage = page * 2 + 1
+      let currentPage = page * 2 + 1
+      if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+        const foundRange = pdfPageRanges.find(
+          (r) => minIdx >= r.startWordIndex && minIdx <= r.endWordIndex
+        )
+        if (foundRange) {
+          currentPage = foundRange.pageNumber
+        }
+      } else if (wordsPerPage > 0) {
+        currentPage = Math.floor(minIdx / wordsPerPage) + 1
+      }
       const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPage)
       const { selectedText, textPrefix, textSuffix } = extractRangeAnchor(words, minIdx, maxIdx)
 
@@ -843,7 +991,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           selectedText,
           textPrefix,
           textSuffix,
-          audioTimeSeconds: audioUrl ? time : null,
+          audioTimeSeconds: audioUrl ? timeRef.current : null,
         }),
       })
 
@@ -854,7 +1002,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         setTimeout(() => setBookmarkFeedback(null), 2200)
       }
     },
-    [audioUrl, bookId, outlineItems, page, time, title, words]
+    [audioUrl, bookId, outlineItems, page, pdfDoc, pdfPageRanges, title, viewMode, words, wordsPerPage]
   )
 
   const isDraggingHighlight = dragRange !== null
@@ -900,12 +1048,20 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   const highlightRanges = useMemo<PageHighlightRange[]>(() => {
     return bookmarks.map((bm) => {
-      const start = bm.wordIndex
-      const end = bm.endWordIndex ?? bm.wordIndex
+      const { start, end } = resolveBookmarkRange(words, bm)
       const color = bm.color || getCategoryConfig(bm.category).color
       return { start, end, color }
     })
-  }, [bookmarks])
+  }, [bookmarks, words])
+
+  // Auto-scroll active word into view in text mode while playing (especially helpful on mobile)
+  useEffect(() => {
+    if (isSheetMode || !playing) return
+    const el = document.querySelector<HTMLElement>('[data-active-word="true"]')
+    if (el) {
+      el.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [active, isSheetMode, playing])
 
   const activePenColor = activePen ? getCategoryConfig(activePen).color : null
 
@@ -1106,6 +1262,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     if (Array.isArray(parsed) && parsed[0]?.p) {
       setWords(parsed)
       setTitle(file.name.replace(/\.json$/i, ''))
+      pageRef.current = 0
+      activeRef.current = 0
+      timeRef.current = 0
+      lastUiTimeRef.current = 0
+      lastTimeUiUpdateRef.current = performance.now()
       setPage(0)
       setActive(0)
       setTime(0)
@@ -1126,6 +1287,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   function loadDemo() {
     setWords(makeWords(demoText))
     setTitle('Entendendo Algoritmos')
+    pageRef.current = 0
+    activeRef.current = 0
+    timeRef.current = 0
+    lastUiTimeRef.current = 0
+    lastTimeUiUpdateRef.current = performance.now()
     setPage(0)
     setActive(0)
     setTime(0)
@@ -1155,7 +1321,15 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     const audio = event.currentTarget
     const nextTime = audio.currentTime
     if (!Number.isFinite(nextTime)) return
-    syncReaderToTime(nextTime)
+
+    const isRafDriving =
+      !audio.paused &&
+      playingRef.current &&
+      rafRef.current !== null &&
+      (typeof document === 'undefined' || !document.hidden)
+    if (!isRafDriving) {
+      syncReaderToTime(nextTime)
+    }
     if (audio.paused) return
 
     recordListeningTime(audio)
@@ -1170,7 +1344,13 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     const audio = event.currentTarget
     recordListeningTime(audio)
     playbackSampleRef.current = null
-    saveProgress(audio.currentTime)
+    const pausedTime = audio.currentTime
+    const index = findWord(words, pausedTime)
+    if (index !== activeRef.current) {
+      activeRef.current = index
+      setActive(index)
+    }
+    saveProgress(pausedTime)
     setPlaying(false)
   }
 
@@ -1178,7 +1358,13 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     const audio = event.currentTarget
     recordListeningTime(audio)
     playbackSampleRef.current = null
-    saveProgress(Number.isFinite(audio.duration) ? audio.duration : audio.currentTime)
+    const endTime = Number.isFinite(audio.duration) ? audio.duration : audio.currentTime
+    const index = findWord(words, endTime)
+    if (index !== activeRef.current) {
+      activeRef.current = index
+      setActive(index)
+    }
+    saveProgress(endTime)
     setPlaying(false)
   }
 
@@ -1275,6 +1461,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                 onClick={() => {
                   saveProgress(0)
                   setResumePrompt(null)
+                  pageRef.current = 0
+                  activeRef.current = 0
+                  timeRef.current = 0
+                  lastUiTimeRef.current = 0
+                  lastTimeUiUpdateRef.current = performance.now()
                   setTime(0)
                   setActive(0)
                   setPage(0)
@@ -1953,6 +2144,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                   <button
                                     type="button"
                                     data-word-index={index}
+                                    data-active-word={isActive ? 'true' : undefined}
                                     onPointerDown={(e) => {
                                       if (activePenColor) {
                                         e.preventDefault()

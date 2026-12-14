@@ -162,7 +162,7 @@ export class AudiobookApiClient {
     const {
       voz = 'pt-BR-AntonioNeural',
       rate = '+0%',
-      pitch = '-5Hz',
+      pitch = '+0Hz',
       termoCabecalho,
       onLog,
       onProgress,
@@ -177,7 +177,7 @@ export class AudiobookApiClient {
     formData.append('voz', voz)
     formData.append('rate', rate)
     formData.append('pitch', pitch)
-    formData.append('retornar_mapa_inline', 'true')
+    formData.append('retornar_mapa_inline', 'false')
     if (termoCabecalho?.trim()) {
       formData.append('termo_cabecalho', termoCabecalho.trim())
     }
@@ -331,7 +331,16 @@ export class AudiobookApiClient {
 
     return new Promise<ProcessBookResult>((resolve, reject) => {
       let canalLogs: EventSource | null = null
+      let pollInterval: ReturnType<typeof setInterval> | null = null
       let isSettled = false
+      let partialReadyHandled = false
+
+      const clearPolling = () => {
+        if (pollInterval !== null) {
+          clearInterval(pollInterval)
+          pollInterval = null
+        }
+      }
 
       const closeEventSource = () => {
         if (canalLogs) {
@@ -346,10 +355,55 @@ export class AudiobookApiClient {
         signal.addEventListener('abort', () => {
           if (!isSettled) {
             isSettled = true
+            clearPolling()
             closeEventSource()
             reject(new DOMException('Operação cancelada', 'AbortError'))
           }
         })
+      }
+
+      const handlePartialReady = async (evento: any, sourceLabel: 'SSE' | 'Polling' = 'SSE') => {
+        if (partialReadyHandled || isSettled) return
+        partialReadyHandled = true
+
+        onLog?.({
+          tipo: 'log',
+          nivel: 'SUCCESS',
+          mensagem: '🎉 Primeiro trecho pronto para leitura antecipada! Continuando narração em segundo plano...',
+          tempo: evento.tempo || new Date().toLocaleTimeString('pt-BR'),
+        })
+
+        if (!options.onPartialReady) return
+
+        try {
+          const partialAudioUrl = this.resolveUrl(evento.download_audio_url || jobData.download_audio_url)
+          const partialMapaUrl = this.resolveUrl(evento.download_mapa_url || jobData.download_mapa_url)
+          const [audioBlob, jsonResult] = await Promise.all([
+            this.fetchAudioBlob(partialAudioUrl, signal),
+            this.fetchWordMap(partialMapaUrl, evento.mapa || jobData.mapa, signal),
+          ])
+          if (isSettled) return
+          const durationSeconds =
+            (typeof evento.duracao_segundos === 'number'
+              ? evento.duracao_segundos
+              : typeof evento.duracao_minutos === 'number'
+                ? evento.duracao_minutos * 60
+                : undefined) ?? 0
+          options.onPartialReady({
+            title: evento.nome_livro || title,
+            jobId: evento.job_id || jobId,
+            audioUrl: partialAudioUrl,
+            mapaUrl: partialMapaUrl,
+            words: jsonResult.words,
+            durationSeconds,
+            totalWords: jsonResult.words.length,
+            audioBlob,
+            jsonBlob: jsonResult.jsonBlob,
+          })
+        } catch (errParcial) {
+          partialReadyHandled = false
+          console.warn(`[${sourceLabel}] Erro ao carregar liberação parcial:`, errParcial)
+        }
       }
 
       onLog?.({
@@ -408,35 +462,7 @@ export class AudiobookApiClient {
         }
 
         if (tipo === 'liberado_parcial') {
-          onLog?.({
-            tipo: 'log',
-            nivel: 'SUCCESS',
-            mensagem: '🎉 Primeiro trecho pronto para leitura antecipada! Continuando narração em segundo plano...',
-            tempo: evento.tempo || new Date().toLocaleTimeString('pt-BR'),
-          })
-          if (options.onPartialReady) {
-            try {
-              const partialAudioUrl = this.resolveUrl(evento.download_audio_url || jobData.download_audio_url)
-              const partialMapaUrl = this.resolveUrl(evento.download_mapa_url || jobData.download_mapa_url)
-              const [audioBlob, jsonResult] = await Promise.all([
-                this.fetchAudioBlob(partialAudioUrl, signal),
-                this.fetchWordMap(partialMapaUrl, evento.mapa || jobData.mapa, signal),
-              ])
-              options.onPartialReady({
-                title: evento.nome_livro || title,
-                jobId: evento.job_id || jobId,
-                audioUrl: partialAudioUrl,
-                mapaUrl: partialMapaUrl,
-                words: jsonResult.words,
-                durationSeconds: (typeof evento.duracao_minutos === 'number' ? evento.duracao_minutos * 60 : evento.duracao_segundos) ?? 0,
-                totalWords: jsonResult.words.length,
-                audioBlob,
-                jsonBlob: jsonResult.jsonBlob,
-              })
-            } catch (errParcial) {
-              console.warn('[SSE] Erro ao carregar liberação parcial:', errParcial)
-            }
-          }
+          await handlePartialReady(evento, 'SSE')
         }
 
         if (tipo === 'bloco_concluido') {
@@ -467,7 +493,12 @@ export class AudiobookApiClient {
                 audioUrl: partialAudioUrl,
                 mapaUrl: partialMapaUrl,
                 words: jsonResult.words,
-                durationSeconds: (typeof evento.duracao_minutos === 'number' ? evento.duracao_minutos * 60 : evento.duracao_segundos) ?? 0,
+                durationSeconds:
+                  (typeof evento.duracao_segundos === 'number'
+                    ? evento.duracao_segundos
+                    : typeof evento.duracao_minutos === 'number'
+                      ? evento.duracao_minutos * 60
+                      : undefined) ?? 0,
                 totalWords: jsonResult.words.length,
                 audioBlob,
                 jsonBlob: jsonResult.jsonBlob,
@@ -531,6 +562,7 @@ export class AudiobookApiClient {
       const finalizeSuccess = async (evento: any) => {
         if (isSettled) return
         isSettled = true
+        clearPolling()
         closeEventSource()
 
         onStatusUpdate?.('Áudio e sincronização gerados com sucesso!')
@@ -567,9 +599,11 @@ export class AudiobookApiClient {
             mapaUrl: finalMapaUrl,
             words: jsonResult.words,
             durationSeconds:
-              (typeof evento.duracao_minutos === 'number'
-                ? evento.duracao_minutos * 60
-                : undefined) ??
+              (typeof evento.duracao_segundos === 'number'
+                ? evento.duracao_segundos
+                : typeof evento.duracao_minutos === 'number'
+                  ? evento.duracao_minutos * 60
+                  : undefined) ??
               jobData.duracao_segundos ??
               0,
             totalWords: jsonResult.words.length,
@@ -607,16 +641,17 @@ export class AudiobookApiClient {
         let pollAttempts = 0
         const maxPollAttempts = 1200 // até 60 minutos (3s * 1200)
         let lastReportedPercentage = -1
+        let lastReportedParts = -1
         const seenLogSignatures = new Set<string>()
 
-        const pollInterval = setInterval(async () => {
+        pollInterval = setInterval(async () => {
           if (isSettled) {
-            clearInterval(pollInterval)
+            clearPolling()
             return
           }
           pollAttempts++
           if (pollAttempts > maxPollAttempts) {
-            clearInterval(pollInterval)
+            clearPolling()
             isSettled = true
             const timeoutMsg = 'Tempo limite de processamento atingido no servidor (60 minutos).'
             onLog?.({
@@ -630,16 +665,24 @@ export class AudiobookApiClient {
           }
 
           try {
-            const statusRes = await fetch(statusUrl, { signal })
+            const statusRes = await fetch(statusUrl, {
+              cache: 'no-store',
+              headers: { 'Cache-Control': 'no-cache, no-store' },
+              signal,
+            })
             if (!statusRes.ok) return
             const statusData = await statusRes.json()
 
             // Transmite logs do servidor usando Set para nunca travar por corte de array
             if (Array.isArray(statusData.logs_recentes)) {
               for (const l of statusData.logs_recentes) {
-                const sig = `${l.tempo || ''}|${l.mensagem || ''}`
+                const sig = `${l.tipo || ''}|${l.tempo || ''}|${l.mensagem || ''}|${l.partes_concluidas ?? ''}`
                 if (!seenLogSignatures.has(sig)) {
                   seenLogSignatures.add(sig)
+                  if (l.tipo === 'liberado_parcial') {
+                    void handlePartialReady(l, 'Polling')
+                    continue
+                  }
                   if (l.mensagem) {
                     onLog?.({
                       tipo: 'log',
@@ -657,16 +700,19 @@ export class AudiobookApiClient {
                       const tPartes = parseInt(matchProg[2], 10)
                       if (tPartes > 0) {
                         const pct = Math.min(95, Math.round(10 + (pAtual / tPartes) * 85))
-                        if (pct !== lastReportedPercentage) {
-                          lastReportedPercentage = pct
+                        if (pct > lastReportedPercentage || pAtual > lastReportedParts) {
+                          lastReportedPercentage = Math.max(lastReportedPercentage, pct)
+                          lastReportedParts = Math.max(lastReportedParts, pAtual)
                           onProgress?.({
                             tipo: 'progresso',
-                            porcentagem: pct,
+                            porcentagem: lastReportedPercentage,
                             parte_atual: pAtual,
                             total_partes: tPartes,
-                            mensagem: `Sintetizadas ${pAtual} de ${tPartes} partes (${pct}%)`,
+                            mensagem: `Sintetizadas ${pAtual} de ${tPartes} partes (${lastReportedPercentage}%)`,
                           })
-                          onStatusUpdate?.(`Sintetizando partes: ${pAtual}/${tPartes} (${pct}%)...`)
+                          onStatusUpdate?.(
+                            `Sintetizando partes: ${pAtual}/${tPartes} (${lastReportedPercentage}%)...`
+                          )
                         }
                       }
                     }
@@ -680,24 +726,69 @@ export class AudiobookApiClient {
               statusData.status === 'sucesso' ||
               statusData.tipo === 'concluido'
             ) {
-              clearInterval(pollInterval)
+              clearPolling()
               await finalizeSuccess(statusData)
             } else if (statusData.status === 'erro' || statusData.tipo === 'erro') {
-              clearInterval(pollInterval)
+              clearPolling()
               isSettled = true
               const erroMsg = statusData.mensagem || 'Ocorreu um erro no processamento do audiolivro.'
               onStatusUpdate?.(`Erro: ${erroMsg}`)
               reject(new Error(erroMsg))
-            } else if (statusData.progresso) {
-              const porcentagem = Number(statusData.progresso) || 0
-              if (porcentagem !== lastReportedPercentage) {
-                lastReportedPercentage = porcentagem
-                onProgress?.({
-                  tipo: 'progresso',
-                  porcentagem,
-                  mensagem: statusData.mensagem || `Processando: ${porcentagem}%`,
-                })
-                onStatusUpdate?.(statusData.mensagem || `Processando audiolivro (${porcentagem}%)...`)
+            } else {
+              if (!partialReadyHandled && statusData.liberado_parcial === true) {
+                void handlePartialReady(statusData, 'Polling')
+              }
+
+              const partesConcluidas = Number(statusData.partes_concluidas)
+              const totalPartes = Number(statusData.total_partes)
+              const hasPartsProgress =
+                Number.isFinite(partesConcluidas) &&
+                Number.isFinite(totalPartes) &&
+                totalPartes > 0 &&
+                partesConcluidas >= 0
+
+              const rawProgresso =
+                statusData.progresso !== undefined && statusData.progresso !== null
+                  ? Number(statusData.progresso)
+                  : NaN
+              const hasExplicitProgresso = Number.isFinite(rawProgresso) && rawProgresso > 0
+
+              if (hasExplicitProgresso || hasPartsProgress) {
+                const derivedFromParts = hasPartsProgress
+                  ? Math.min(95, Math.round(10 + (partesConcluidas / totalPartes) * 85))
+                  : 0
+                const porcentagem = hasExplicitProgresso
+                  ? Math.min(99, Math.round(rawProgresso))
+                  : derivedFromParts
+
+                const partsAdvanced = hasPartsProgress && partesConcluidas > lastReportedParts
+                const pctAdvanced = porcentagem > lastReportedPercentage
+
+                if (pctAdvanced || partsAdvanced) {
+                  lastReportedPercentage = Math.max(lastReportedPercentage, porcentagem)
+                  if (hasPartsProgress) {
+                    lastReportedParts = Math.max(lastReportedParts, partesConcluidas)
+                  }
+                  const progressMsg =
+                    statusData.mensagem ||
+                    (hasPartsProgress
+                      ? `Sintetizadas ${partesConcluidas} de ${totalPartes} partes (${lastReportedPercentage}%)`
+                      : `Processando: ${lastReportedPercentage}%`)
+                  onProgress?.({
+                    tipo: 'progresso',
+                    porcentagem: lastReportedPercentage,
+                    ...(hasPartsProgress
+                      ? { parte_atual: partesConcluidas, total_partes: totalPartes }
+                      : {}),
+                    mensagem: progressMsg,
+                  })
+                  onStatusUpdate?.(
+                    statusData.mensagem ||
+                      (hasPartsProgress
+                        ? `Sintetizando partes: ${partesConcluidas}/${totalPartes} (${lastReportedPercentage}%)...`
+                        : `Processando audiolivro (${lastReportedPercentage}%)...`)
+                  )
+                }
               }
             }
           } catch {

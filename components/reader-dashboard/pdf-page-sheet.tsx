@@ -92,9 +92,13 @@ export function PdfPageSheet({
         const container = containerRef.current
         if (!canvas || !container) return
 
-        // Compute scale so the PDF fills the sheet without ever cutting off text
-        const containerWidth = container.clientWidth || 540
-        const containerHeight = container.clientHeight || 720
+        // Compute scale so the PDF fills the sheet without ever cutting off text.
+        // Skip rendering if hidden on mobile (clientWidth/Height === 0) to avoid desktop 540x720 fallback.
+        const containerWidth = container.clientWidth
+        const containerHeight = container.clientHeight
+        if (containerWidth === 0 || containerHeight === 0) {
+          return
+        }
 
         const baseScale = Math.min(
           containerWidth / unscaledViewport.width,
@@ -155,7 +159,7 @@ export function PdfPageSheet({
         } catch {}
       }
     }
-  }, [pdfDoc, pageNumber, isOutOfRange, resizeCount, theme, zoom])
+  }, [pdfDoc, pageNumber, isMobileActive, isOutOfRange, resizeCount, theme, zoom])
 
   // Theme filters applied directly to the canvas so illustrations fit the book theme
   const canvasThemeFilter =

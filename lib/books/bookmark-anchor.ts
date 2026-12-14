@@ -213,6 +213,38 @@ export function resolveBookmarkWordIndex(
 }
 
 /**
+ * Resolve o intervalo [start, end] de uma marcação usando selectedText (âncora de texto)
+ * para garantir alinhamento exato entre PC e celular mesmo com diferenças de paginação.
+ */
+export function resolveBookmarkRange(
+  words: WordItem[],
+  bookmark: {
+    wordIndex: number
+    endWordIndex?: number | null
+    selectedText?: string | null
+    textPrefix?: string | null
+    textSuffix?: string | null
+  }
+): { start: number; end: number } {
+  const rawStart = Math.max(0, bookmark.wordIndex ?? 0)
+  const rawEnd = Math.max(rawStart, bookmark.endWordIndex ?? rawStart)
+
+  if (!words || words.length === 0) {
+    return { start: rawStart, end: rawEnd }
+  }
+
+  const resolvedStart = resolveBookmarkWordIndex(words, bookmark)
+  const spanFromRaw = Math.max(0, rawEnd - rawStart)
+  const targetWordCount = bookmark.selectedText
+    ? bookmark.selectedText.trim().split(/\s+/).filter(Boolean).length
+    : 0
+  const span = targetWordCount > 0 ? Math.max(spanFromRaw, targetWordCount - 1) : spanFromRaw
+  const resolvedEnd = Math.min(words.length - 1, resolvedStart + span)
+
+  return { start: resolvedStart, end: resolvedEnd }
+}
+
+/**
  * Identifica o capítulo e seção ativos com base no pageNumber e outlineItems.
  */
 export function findActiveChapterAndSection(
