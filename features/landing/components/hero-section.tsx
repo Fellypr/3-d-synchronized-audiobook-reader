@@ -3,7 +3,7 @@
 import { useRef, useState, useEffect } from 'react'
 import Link from 'next/link'
 import { motion, useScroll, useTransform, animate } from 'framer-motion'
-import { ArrowRight, Volume2, VolumeX, RotateCcw, Sparkles, BookOpen, ChevronDown } from 'lucide-react'
+import { ArrowRight, Volume2, VolumeX, RotateCcw, Sparkles, ChevronDown } from 'lucide-react'
 
 const HERO_LINE_1 = 'Onde cada palavra '
 const HERO_LINE_2 = 'ganha voz.'
@@ -110,8 +110,12 @@ export function HeroSection() {
       {/* 3. NAVEGAÇÃO SUPERIOR */}
       <header className="relative z-20 w-full max-w-7xl mx-auto px-6 sm:px-10 pt-6 sm:pt-8 flex items-center justify-between">
         <Link href="/" className="group flex items-center gap-3">
-          <div className="size-9 rounded-xl bg-gradient-to-br from-[#E09F4C] to-[#C6802C] flex items-center justify-center p-2 shadow-lg shadow-[#E09F4C]/20 border border-white/10 group-hover:scale-105 transition-transform">
-            <BookOpen className="size-5 text-[#0B1117] stroke-[2.4]" />
+          <div className="size-9 rounded-xl bg-orange-500/10 ring-1 ring-orange-500/25 flex items-center justify-center p-1.5 shadow-lg shadow-[#E09F4C]/15 group-hover:scale-105 transition-transform">
+            <img
+              src="/icons/favicon_io/android-chrome-192x192.png"
+              alt="Auditeca"
+              className="size-full object-contain"
+            />
           </div>
           <span className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F5F2EB] group-hover:text-[#E09F4C] transition-colors drop-shadow-[0_2px_12px_rgba(0,0,0,0.85)]">
             Auditeca

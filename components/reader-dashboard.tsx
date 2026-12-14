@@ -565,7 +565,7 @@ export function ReaderDashboard({
           >
             <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-orange-500/10 p-1.5 ring-1 ring-orange-500/25">
               <img
-                src="/logo.png"
+                src="/icons/favicon_io/android-chrome-192x192.png"
                 alt="Auditeca"
                 className="size-full object-contain"
               />
