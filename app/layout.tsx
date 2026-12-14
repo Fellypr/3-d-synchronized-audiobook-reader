@@ -27,21 +27,14 @@ export const metadata: Metadata = {
   description: 'Leia e ouça seus audiolivros com sincronização de palavras.',
   icons: {
     icon: [
-      {
-        url: '/icon-light-32x32.png',
-        media: '(prefers-color-scheme: light)',
-      },
-      {
-        url: '/icon-dark-32x32.png',
-        media: '(prefers-color-scheme: dark)',
-      },
-      {
-        url: '/icon.svg',
-        type: 'image/svg+xml',
-      },
+      { url: '/icons/favicon_io/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+      { url: '/icons/favicon_io/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+      { url: '/icons/favicon_io/android-chrome-192x192.png', sizes: '192x192', type: 'image/png' },
     ],
-    apple: '/apple-icon.png',
+    shortcut: '/icons/favicon_io/favicon.ico',
+    apple: [{ url: '/icons/favicon_io/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
+  manifest: '/icons/favicon_io/site.webmanifest',
 }
 
 export const viewport: Viewport = {
