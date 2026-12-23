@@ -2,13 +2,12 @@
 
 import { cn } from '@/lib/utils'
 
-export type AiOptionAction = 'highlight' | 'explain' | 'translate' | 'questions'
+export type AiOptionAction = 'highlight' | 'explain' | 'translate'
 
 export interface AiOptionsBarProps {
   onHighlight?: () => void
   onExplain?: () => void
   onTranslate?: () => void
-  onCreateQuestions?: () => void
   onSelectAction?: (action: AiOptionAction) => void
   activeAction?: AiOptionAction | null
   isExplaining?: boolean
@@ -108,38 +107,10 @@ function TranslateIcon() {
   )
 }
 
-function CreateQuestionsIcon() {
-  return (
-    <span className="relative shrink-0 size-[17px]" aria-hidden="true">
-      <span className="absolute left-0 top-0 overflow-clip size-[17px]">
-        <span className="absolute inset-[17.5%_41.66%_10.63%_15.84%]">
-          <span className="absolute inset-[-5.22%_-8.83%_0_-8.81%]">
-            <img
-              alt=""
-              className="block max-w-none size-full"
-              src={`${ICON_BASE_PATH}/question-mark.svg`}
-            />
-          </span>
-        </span>
-        <span className="absolute inset-[9.58%_8.75%_63.75%_67.08%]">
-          <span className="absolute inset-[-14.06%_-15.51%_-14.06%_-15.53%]">
-            <img
-              alt=""
-              className="block max-w-none size-full"
-              src={`${ICON_BASE_PATH}/ai-sparkle.svg`}
-            />
-          </span>
-        </span>
-      </span>
-    </span>
-  )
-}
-
 export function AiOptionsBar({
   onHighlight,
   onExplain,
   onTranslate,
-  onCreateQuestions,
   onSelectAction,
   activeAction = null,
   isExplaining = false,
@@ -152,7 +123,7 @@ export function AiOptionsBar({
   }
 
   const baseButtonClasses =
-    'relative flex flex-col items-center justify-center gap-[4px] shrink-0 bg-[#121a23] h-[48px] w-full rounded-[8px] sm:bg-transparent sm:h-[44px] sm:rounded-[7px] sm:hover:bg-[#121a23] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e09f4c] disabled:opacity-50 disabled:pointer-events-none'
+    'relative flex flex-col items-center justify-center gap-[4px] shrink-0 bg-[#121a23] h-[48px] px-[12px] rounded-[8px] sm:bg-transparent sm:h-[44px] sm:px-0 sm:rounded-[7px] sm:hover:bg-[#121a23] transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[#e09f4c] disabled:opacity-50 disabled:pointer-events-none'
 
   const labelClasses =
     'font-label font-medium text-[13px] leading-[20px] tracking-normal text-[#f4f1eb] not-italic whitespace-nowrap'
@@ -163,8 +134,8 @@ export function AiOptionsBar({
       aria-label="Barra de opções de IA"
       className={cn(
         'bg-[#10171f] border border-solid border-[#252d35] rounded-[12px]',
-        'grid grid-cols-2 gap-[8px] p-[8px] w-[304px] max-w-full',
-        'sm:flex sm:flex-row sm:items-center sm:gap-0 sm:p-[5px] sm:w-fit sm:max-w-none sm:drop-shadow-[0px_4px_6px_#0b101538]',
+        'flex flex-row items-center gap-[6px] p-[6px] w-fit max-w-full',
+        'sm:gap-0 sm:p-[5px] sm:max-w-none sm:drop-shadow-[0px_4px_6px_#0b101538]',
         className
       )}
     >
@@ -217,21 +188,6 @@ export function AiOptionsBar({
       >
         <TranslateIcon />
         <span className={labelClasses}>Traduzir</span>
-      </button>
-
-      <button
-        type="button"
-        disabled={disabled}
-        aria-pressed={activeAction === 'questions'}
-        onClick={() => handleAction('questions', onCreateQuestions)}
-        className={cn(
-          baseButtonClasses,
-          'sm:w-[118px]',
-          activeAction === 'questions' && 'sm:bg-[#121a23] ring-1 ring-[#252d35]'
-        )}
-      >
-        <CreateQuestionsIcon />
-        <span className={labelClasses}>Criar perguntas</span>
       </button>
     </div>
   )

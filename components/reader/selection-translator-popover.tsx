@@ -25,7 +25,6 @@ interface SelectionTranslatorPopoverProps {
   tutorRawText?: string | null
   tutorError?: string | null
   onRetryExplain?: (selectedText: string) => void
-  onCreateQuestions?: (selectedText: string) => void
 }
 
 type PopoverMode = 'bar' | 'highlight' | 'translate' | 'tutor'
@@ -33,7 +32,7 @@ type PopoverMode = 'bar' | 'highlight' | 'translate' | 'tutor'
 const VIEWPORT_PADDING = 12
 const SIDE_GAP = 14
 const DESKTOP_BREAKPOINT = 640
-const DESKTOP_BAR_WIDTH = 396
+const DESKTOP_BAR_WIDTH = 278
 const MOBILE_BAR_WIDTH = 304
 const HIGHLIGHTER_MAX_WIDTH = 520
 const TUTOR_CARD_MAX_WIDTH = 340
@@ -52,7 +51,6 @@ export function SelectionTranslatorPopover({
   tutorRawText = null,
   tutorError = null,
   onRetryExplain,
-  onCreateQuestions,
 }: SelectionTranslatorPopoverProps) {
   const [mode, setMode] = useState<PopoverMode>('bar')
   const [copied, setCopied] = useState(false)
@@ -285,7 +283,6 @@ export function SelectionTranslatorPopover({
                       onHighlight={handleHighlightClick}
                       onExplain={() => onExplain?.(selection.text)}
                       onTranslate={handleTranslateClick}
-                      onCreateQuestions={() => onCreateQuestions?.(selection.text)}
                     />
                   </motion.div>
                 ) : mode === 'highlight' ? (
