@@ -50,6 +50,7 @@ import { useFullscreen } from '@/hooks/use-fullscreen'
 import { useTextSelection, type TextSelectionState } from '@/hooks/use-text-selection'
 import { useTutorExplain } from '@/hooks/use-tutor-explain'
 import { SelectionTranslatorPopover } from '@/components/reader/selection-translator-popover'
+import { StudyModeSidebar } from '@/components/study-mode-sidebar'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
 
 type Word = { p: string; i: number; f: number }
@@ -106,6 +107,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [isDeletingBookmarkId, setIsDeletingBookmarkId] = useState<string | null>(null)
   const [activePen, setActivePen] = useState<BookmarkCategoryId | null>(null)
   const [highlighterOpen, setHighlighterOpen] = useState(false)
+  const [studyModeOpen, setStudyModeOpen] = useState(false)
   const [focusMode, setFocusMode] = useState(false)
   const [focusToolbarOpen, setFocusToolbarOpen] = useState(false)
   const [focusPlayerOpen, setFocusPlayerOpen] = useState(false)
@@ -1666,6 +1668,12 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         onRetryExplain={(selectedText) => handleExplainSelection(selectedText, true)}
       />
 
+      {/* Sidebar Fixa do Modo Estudo (100vh sobrepondo tudo) */}
+      <StudyModeSidebar
+        open={studyModeOpen}
+        onClose={() => setStudyModeOpen(false)}
+      />
+
       {/* Refined Header */}
       {!focusMode && (
         <header className="sticky top-0 z-30 flex h-16 md:h-20 items-center justify-between border-b border-white/10 bg-[#0d1015]/85 px-4 backdrop-blur-xl md:px-8">
@@ -1983,6 +1991,33 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                 >
                   Modo foco
                 </button>
+
+                <div className="group relative">
+                  <button
+                    type="button"
+                    onClick={() => setStudyModeOpen(true)}
+                    aria-label="Modo Estudo"
+                    aria-expanded={studyModeOpen}
+                    className={`relative flex size-9 sm:size-10 items-center justify-center rounded-full border transition-all ${
+                      studyModeOpen
+                        ? 'border-[#e09f4c]/40 bg-[#e09f4c]/20 shadow-md shadow-amber-500/10'
+                        : 'border-[#ffffff1a] bg-[#ffffff0d] hover:bg-white/10'
+                    }`}
+                  >
+                    <img
+                      src="/icons/study-mode/study-mode-icon.svg"
+                      alt=""
+                      aria-hidden="true"
+                      className="block size-[18px] max-w-none"
+                    />
+                  </button>
+                  <span
+                    role="tooltip"
+                    className="pointer-events-none absolute left-1/2 top-full z-40 mt-2 -translate-x-1/2 -translate-y-1 whitespace-nowrap rounded-[8px] border border-[#252d35] bg-[#10171f] px-2.5 py-1 font-label text-[12px] font-medium leading-[18px] text-[#f4f1eb] opacity-0 shadow-[0_4px_12px_rgba(11,16,21,0.55)] transition-all duration-150 group-hover:translate-y-0 group-hover:opacity-100 group-focus-within:translate-y-0 group-focus-within:opacity-100"
+                  >
+                    Modo Estudo
+                  </span>
+                </div>
 
               <button
                 type="button"
