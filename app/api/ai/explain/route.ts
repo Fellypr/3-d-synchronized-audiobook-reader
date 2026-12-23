@@ -2,13 +2,18 @@ import { NextResponse } from 'next/server'
 import { generateText } from 'ai'
 import { z } from 'zod'
 import {
+  AI_EXPLAIN_LIMITS,
   AiError,
+  buildExplainCacheKey,
   buildExplainSelectionPrompt,
   checkAiRateLimit,
+  classifyExplainMode,
   getAiConfig,
   getAiModel,
+  getExplainCache,
   mapAiError,
   requireAiUser,
+  setExplainCache,
 } from '@/lib/ai'
 
 export const runtime = 'nodejs'
@@ -18,14 +23,21 @@ const explainRequestSchema = z.object({
     .string()
     .trim()
     .min(1, 'Selecione um trecho para explicar.')
-    .max(600, 'O trecho selecionado deve ter no máximo 600 caracteres.'),
+    .max(
+      AI_EXPLAIN_LIMITS.maxSelectedChars,
+      `O trecho selecionado deve ter no máximo ${AI_EXPLAIN_LIMITS.maxSelectedChars} caracteres.`
+    ),
   surroundingContext: z
     .string()
     .trim()
-    .max(2000, 'O contexto ao redor deve ter no máximo 2000 caracteres.')
+    .max(
+      AI_EXPLAIN_LIMITS.maxContextChars,
+      `O contexto ao redor deve ter no máximo ${AI_EXPLAIN_LIMITS.maxContextChars} caracteres.`
+    )
     .nullish(),
   bookTitle: z.string().trim().max(200).nullish(),
   chapter: z.string().trim().max(200).nullish(),
+  skipCache: z.boolean().optional(),
 })
 
 const tutorExplanationSchema = z.object({
@@ -102,20 +114,51 @@ export async function POST(request: Request) {
     }
 
     const parsed = explainRequestSchema.parse(rawBody)
+    const cacheKey = buildExplainCacheKey({
+      bookTitle: parsed.bookTitle,
+      chapter: parsed.chapter,
+      selectedText: parsed.selectedText,
+    })
+
+    if (parsed.skipCache !== true) {
+      const cached = getExplainCache(cacheKey)
+      if (cached) {
+        const mode = classifyExplainMode(parsed.selectedText)
+        return NextResponse.json(
+          {
+            data: cached.data,
+            rawText: cached.rawText,
+            cached: true,
+            mode,
+          },
+          {
+            headers: {
+              'Cache-Control': 'no-store',
+            },
+          }
+        )
+      }
+    }
+
     const config = getAiConfig()
-    const { system, prompt } = buildExplainSelectionPrompt({
+    const { mode, system, prompt } = buildExplainSelectionPrompt({
       selectedText: parsed.selectedText,
       surroundingContext: parsed.surroundingContext,
       bookTitle: parsed.bookTitle,
       chapter: parsed.chapter,
     })
 
+    const modeMaxTokens =
+      mode === 'short'
+        ? AI_EXPLAIN_LIMITS.maxOutputTokensShort
+        : AI_EXPLAIN_LIMITS.maxOutputTokensMedium
+
     const result = await generateText({
       model: getAiModel('fast'),
       system,
       prompt,
       temperature: 0.3,
-      maxOutputTokens: Math.min(config.maxTokens, 450),
+      maxOutputTokens: Math.min(config.maxTokens, modeMaxTokens),
       abortSignal: AbortSignal.timeout(config.timeoutMs),
     })
 
@@ -129,11 +172,18 @@ export async function POST(request: Request) {
     }
 
     const data = parseTutorExplanation(rawText)
+    const payload = {
+      data,
+      rawText: data ? null : rawText,
+    }
+
+    setExplainCache(cacheKey, payload)
 
     return NextResponse.json(
       {
-        data,
-        rawText: data ? null : rawText,
+        ...payload,
+        cached: false,
+        mode,
       },
       {
         headers: {

@@ -18,10 +18,20 @@ interface CachedExplanation {
 const MAX_CACHE_ENTRIES = 100
 const explanationCache = new Map<string, CachedExplanation>()
 
+function normalizeKeyPart(value?: string | null): string {
+  if (!value) return ''
+  return value
+    .normalize('NFC')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[\p{P}\p{S}\s]+|[\p{P}\p{S}\s]+$/gu, '')
+    .toLowerCase()
+}
+
 function buildCacheKey(input: ExplainSelectionInput): string {
-  const text = input.selectedText.replace(/\s+/g, ' ').trim().toLowerCase()
-  const book = (input.bookTitle ?? '').trim().toLowerCase()
-  const chapter = (input.chapter ?? '').trim().toLowerCase()
+  const text = normalizeKeyPart(input.selectedText)
+  const book = normalizeKeyPart(input.bookTitle)
+  const chapter = normalizeKeyPart(input.chapter)
   return `${book}|${chapter}|${text}`
 }
 
@@ -88,10 +98,11 @@ export function useTutorExplain() {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          selectedText: selectedText.slice(0, 600),
-          surroundingContext: input.surroundingContext?.slice(0, 2000) ?? null,
+          selectedText: selectedText.slice(0, 350),
+          surroundingContext: input.surroundingContext?.slice(0, 600) ?? null,
           bookTitle: input.bookTitle?.slice(0, 200) ?? null,
           chapter: input.chapter?.slice(0, 200) ?? null,
+          skipCache: Boolean(options?.skipCache),
         }),
         signal: controller.signal,
       })

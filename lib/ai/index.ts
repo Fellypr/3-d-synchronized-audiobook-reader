@@ -1,4 +1,5 @@
 export {
+  AI_EXPLAIN_LIMITS,
   getAiConfig,
   getSafeAiConfigSummary,
   resetAiConfigCache,
@@ -18,12 +19,25 @@ export {
 
 export {
   AI_PROMPTS_VERSION,
+  classifyExplainMode,
   buildExplainSelectionPrompt,
   buildReaderTutorPrompt,
+  type ExplainMode,
   type ExplainSelectionPromptInput,
   type ExplainSelectionPromptOutput,
   type ReaderTutorPromptInput,
 } from './prompts'
+
+export {
+  normalizeExplainKeyPart,
+  buildExplainCacheKey,
+  getExplainCache,
+  setExplainCache,
+  clearExplainCache,
+  getExplainCacheSize,
+  type ExplainCacheKeyInput,
+  type ExplainCacheEntry,
+} from './explain-cache'
 
 export {
   AiError,

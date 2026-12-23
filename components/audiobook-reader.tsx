@@ -1097,28 +1097,101 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     handleCloseTextSelection()
   }, [page, viewMode, handleCloseTextSelection])
 
-  const buildSelectionContext = useCallback(() => {
-    const startIdx = textSelection?.wordRange?.start ?? active
-    const endIdx = textSelection?.wordRange?.end ?? active
-    const windowStart = Math.max(0, startIdx - 60)
-    const windowEnd = Math.min(words.length - 1, endIdx + 60)
-    const surroundingContext = words
-      .slice(windowStart, windowEnd + 1)
-      .map((w) => w.p.replace(/\s+/g, ' ').trim())
-      .filter(Boolean)
-      .join(' ')
-    const currentPageNum = page * 2 + 1
-    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
-    return {
-      surroundingContext: surroundingContext || null,
-      bookTitle: title || null,
-      chapter: section || chapter || null,
-    }
-  }, [active, outlineItems, page, textSelection?.wordRange, title, words])
+  const buildSelectionContext = useCallback(
+    (selectedText: string) => {
+      const MAX_CONTEXT_CHARS = 600
+      const trimmedSelection = selectedText.trim()
+      const wordCount = trimmedSelection ? trimmedSelection.split(/\s+/).length : 0
+      const windowRadius = wordCount <= 3 ? 18 : trimmedSelection.length > 180 ? 15 : 30
+
+      let surroundingContext = ''
+      if (words.length > 0) {
+        const rawStart = textSelection?.wordRange?.start ?? active
+        const rawEnd = textSelection?.wordRange?.end ?? active
+        const startIdx = Math.max(0, Math.min(rawStart, rawEnd))
+        const endIdx = Math.min(words.length - 1, Math.max(rawStart, rawEnd))
+        const windowStart = Math.max(0, startIdx - windowRadius)
+        const windowEnd = Math.min(words.length - 1, endIdx + windowRadius)
+
+        const joinWords = (slice: Word[]) =>
+          slice
+            .map((w) => w.p.replace(/\s+/g, ' ').trim())
+            .filter(Boolean)
+            .join(' ')
+
+        const beforeText = joinWords(words.slice(windowStart, Math.max(windowStart, startIdx)))
+        const coreText = joinWords(words.slice(startIdx, endIdx + 1))
+        const afterText = joinWords(words.slice(endIdx + 1, windowEnd + 1))
+
+        let trimmedBefore = beforeText
+        if (windowStart > 0 && trimmedBefore) {
+          const firstBoundary = trimmedBefore.search(/[.!?]\s+/)
+          if (firstBoundary !== -1) {
+            trimmedBefore = trimmedBefore.slice(firstBoundary + 1).trimStart()
+          } else if (/[.!?]$/.test(trimmedBefore)) {
+            trimmedBefore = ''
+          }
+        }
+
+        let trimmedAfter = afterText
+        if (windowEnd < words.length - 1 && trimmedAfter) {
+          const lastBoundaryMatch = trimmedAfter.match(/^([\s\S]*[.!?])(?:\s+|$)/)
+          if (lastBoundaryMatch) {
+            trimmedAfter = lastBoundaryMatch[1].trimEnd()
+          } else if (/[.!?]$/.test(coreText)) {
+            trimmedAfter = ''
+          }
+        }
+
+        surroundingContext = [trimmedBefore, coreText, trimmedAfter].filter(Boolean).join(' ')
+
+        if (surroundingContext.length > MAX_CONTEXT_CHARS) {
+          if (coreText.length >= MAX_CONTEXT_CHARS) {
+            surroundingContext = coreText.slice(0, MAX_CONTEXT_CHARS)
+          } else {
+            const remaining = MAX_CONTEXT_CHARS - coreText.length - 2
+            const halfBudget = Math.max(0, Math.floor(remaining / 2))
+            const beforeBudget = Math.min(
+              trimmedBefore.length,
+              halfBudget + Math.max(0, halfBudget - trimmedAfter.length)
+            )
+            const afterBudget = Math.min(trimmedAfter.length, remaining - beforeBudget)
+
+            let cappedBefore =
+              beforeBudget > 0 ? trimmedBefore.slice(trimmedBefore.length - beforeBudget).trimStart() : ''
+            if (cappedBefore.length < trimmedBefore.length && cappedBefore) {
+              const firstSpace = cappedBefore.indexOf(' ')
+              if (firstSpace !== -1) cappedBefore = cappedBefore.slice(firstSpace + 1)
+            }
+
+            let cappedAfter = afterBudget > 0 ? trimmedAfter.slice(0, afterBudget).trimEnd() : ''
+            if (cappedAfter.length < trimmedAfter.length && cappedAfter) {
+              const lastSpace = cappedAfter.lastIndexOf(' ')
+              if (lastSpace !== -1) cappedAfter = cappedAfter.slice(0, lastSpace)
+            }
+
+            surroundingContext = [cappedBefore, coreText, cappedAfter]
+              .filter(Boolean)
+              .join(' ')
+              .slice(0, MAX_CONTEXT_CHARS)
+          }
+        }
+      }
+
+      const currentPageNum = page * 2 + 1
+      const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+      return {
+        surroundingContext: surroundingContext || null,
+        bookTitle: title || null,
+        chapter: section || chapter || null,
+      }
+    },
+    [active, outlineItems, page, textSelection?.wordRange, title, words]
+  )
 
   const handleExplainSelection = useCallback(
     (selectedText: string, skipCache = false) => {
-      const ctx = buildSelectionContext()
+      const ctx = buildSelectionContext(selectedText)
       void explainSelection(
         {
           selectedText,

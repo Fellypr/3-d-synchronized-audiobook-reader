@@ -18,6 +18,20 @@ export interface SafeAiConfigSummary {
   hasApiKey: boolean
 }
 
+export const AI_EXPLAIN_LIMITS = {
+  maxSelectedChars: 350,
+  maxContextChars: 600,
+  shortWordThreshold: 3,
+  contextWordsShort: 18,
+  contextWordsMedium: 30,
+  contextWordsLongSelection: 15,
+  longSelectionCharThreshold: 180,
+  maxOutputTokensShort: 200,
+  maxOutputTokensMedium: 300,
+  serverCacheMaxEntries: 500,
+  serverCacheTtlMs: 24 * 60 * 60 * 1000,
+} as const
+
 const DEFAULT_MODEL = 'hermes-agent'
 const DEFAULT_TIMEOUT_MS = 25000
 const DEFAULT_MAX_TOKENS = 1024
