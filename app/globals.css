@@ -55,6 +55,8 @@
   --font-display: var(--font-roboto-slab), Georgia, serif;
   --font-brand: var(--font-roboto-slab), Georgia, serif;
   --font-handwritten: var(--font-lily-script), cursive;
+  --font-label: var(--font-inter), sans-serif;
+  --font-section: var(--font-lora), Georgia, serif;
 }
 
 :root {

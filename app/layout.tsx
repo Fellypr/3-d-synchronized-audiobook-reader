@@ -1,7 +1,21 @@
 import { Analytics } from '@vercel/analytics/next'
-import { Lily_Script_One, Roboto_Slab, Roboto_Flex } from 'next/font/google'
+import { Inter, Lily_Script_One, Lora, Roboto_Slab, Roboto_Flex } from 'next/font/google'
 import type { Metadata, Viewport } from 'next'
 import './globals.css'
+
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600'],
+  variable: '--font-inter',
+  display: 'swap',
+})
+
+const lora = Lora({
+  subsets: ['latin'],
+  weight: ['600'],
+  variable: '--font-lora',
+  display: 'swap',
+})
 
 const lilyScript = Lily_Script_One({
   weight: '400',
@@ -51,7 +65,7 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="pt-BR" className={`${lilyScript.variable} ${robotoSlab.variable} ${robotoFlex.variable}`}>
+    <html lang="pt-BR" className={`${inter.variable} ${lora.variable} ${lilyScript.variable} ${robotoSlab.variable} ${robotoFlex.variable}`}>
       <body className="antialiased">
         {children}
         {process.env.NODE_ENV === 'production' && <Analytics />}

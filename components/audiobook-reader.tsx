@@ -47,6 +47,9 @@ import { CompactPlayer } from '@/components/audio-player/compact-player'
 import { FocusPlayer } from '@/components/audio-player/focus-player'
 import { useAudioPlayerController } from '@/hooks/use-audio-player-controller'
 import { useFullscreen } from '@/hooks/use-fullscreen'
+import { useTextSelection, type TextSelectionState } from '@/hooks/use-text-selection'
+import { useTutorExplain } from '@/hooks/use-tutor-explain'
+import { SelectionTranslatorPopover } from '@/components/reader/selection-translator-popover'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
 
 type Word = { p: string; i: number; f: number }
@@ -139,6 +142,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [playerMode, setPlayerModeState] = useState<PlayerMode>('classic')
 
   const audioRef = useRef<HTMLAudioElement>(null)
+  const readingAreaRef = useRef<HTMLDivElement>(null)
   const pendingAudioRef = useRef<File | null>(null)
   const pendingJsonRef = useRef<File | null>(null)
   const rafRef = useRef<number | null>(null)
@@ -1065,6 +1069,77 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   const activePenColor = activePen ? getCategoryConfig(activePen).color : null
 
+  const { selection: textSelection, clearSelection: clearTextSelection } = useTextSelection({
+    containerRef: readingAreaRef,
+    disabled: Boolean(activePen),
+    minLength: 4,
+  })
+
+  const {
+    isExplaining,
+    tutorData,
+    tutorRawText,
+    tutorError,
+    explain: explainSelection,
+    reset: resetTutorExplain,
+  } = useTutorExplain()
+
+  const handleCloseTextSelection = useCallback(() => {
+    resetTutorExplain()
+    clearTextSelection()
+  }, [clearTextSelection, resetTutorExplain])
+
+  useEffect(() => {
+    resetTutorExplain()
+  }, [textSelection?.text, resetTutorExplain])
+
+  useEffect(() => {
+    handleCloseTextSelection()
+  }, [page, viewMode, handleCloseTextSelection])
+
+  const buildSelectionContext = useCallback(() => {
+    const startIdx = textSelection?.wordRange?.start ?? active
+    const endIdx = textSelection?.wordRange?.end ?? active
+    const windowStart = Math.max(0, startIdx - 60)
+    const windowEnd = Math.min(words.length - 1, endIdx + 60)
+    const surroundingContext = words
+      .slice(windowStart, windowEnd + 1)
+      .map((w) => w.p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ')
+    const currentPageNum = page * 2 + 1
+    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+    return {
+      surroundingContext: surroundingContext || null,
+      bookTitle: title || null,
+      chapter: section || chapter || null,
+    }
+  }, [active, outlineItems, page, textSelection?.wordRange, title, words])
+
+  const handleExplainSelection = useCallback(
+    (selectedText: string, skipCache = false) => {
+      const ctx = buildSelectionContext()
+      void explainSelection(
+        {
+          selectedText,
+          surroundingContext: ctx.surroundingContext,
+          bookTitle: ctx.bookTitle,
+          chapter: ctx.chapter,
+        },
+        { skipCache }
+      )
+    },
+    [buildSelectionContext, explainSelection]
+  )
+
+  const handleApplySelectionHighlight = useCallback(
+    (sel: TextSelectionState, categoryId: BookmarkCategoryId) => {
+      if (!sel.wordRange) return
+      void handleCreateRangeHighlight(sel.wordRange.start, sel.wordRange.end, categoryId)
+    },
+    [handleCreateRangeHighlight]
+  )
+
   const handleSelectPen = useCallback(
     (categoryId: BookmarkCategoryId | null) => {
       setActivePen(categoryId)
@@ -1503,6 +1578,21 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         onDeleteBookmark={handleDeleteBookmark}
       />
 
+      {/* Popover Flutuante de Opções por Seleção (window.getSelection) */}
+      <SelectionTranslatorPopover
+        selection={textSelection}
+        onClose={handleCloseTextSelection}
+        activePen={activePen}
+        onSelectPen={handleSelectPen}
+        onApplyHighlight={handleApplySelectionHighlight}
+        onExplain={(selectedText) => handleExplainSelection(selectedText, false)}
+        isExplaining={isExplaining}
+        tutorData={tutorData}
+        tutorRawText={tutorRawText}
+        tutorError={tutorError}
+        onRetryExplain={(selectedText) => handleExplainSelection(selectedText, true)}
+      />
+
       {/* Refined Header */}
       {!focusMode && (
         <header className="sticky top-0 z-30 flex h-16 md:h-20 items-center justify-between border-b border-white/10 bg-[#0d1015]/85 px-4 backdrop-blur-xl md:px-8">
@@ -1823,30 +1913,6 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
               <button
                 type="button"
-                onClick={() => setHighlighterOpen((prev) => !prev)}
-                aria-expanded={highlighterOpen}
-                aria-label="Abrir paleta de marcações"
-                title="Abrir paleta de marcações"
-                className={`relative flex size-9 sm:size-10 items-center justify-center rounded-full border transition-all ${
-                  highlighterOpen || activePen
-                    ? 'border-amber-500/40 bg-amber-500/20 text-amber-300 shadow-md shadow-amber-500/10'
-                    : 'border-white/10 bg-white/5 text-[#c8d0dc] hover:bg-white/10'
-                }`}
-              >
-                <Pencil
-                  className="size-4 sm:size-[18px]"
-                  style={activePenColor ? { color: activePenColor } : undefined}
-                />
-                {activePenColor && (
-                  <span
-                    className="absolute -bottom-0.5 -right-0.5 size-2.5 rounded-full ring-2 ring-[#0d1015]"
-                    style={{ backgroundColor: activePenColor }}
-                  />
-                )}
-              </button>
-
-              <button
-                type="button"
                 onClick={() => void handleSaveBookmark()}
                 disabled={isSavingBookmark}
                 className={`flex size-9 sm:size-10 items-center justify-center rounded-full border transition-all disabled:opacity-50 ${
@@ -1867,7 +1933,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           </div>
 
           <AnimatePresence>
-            {(highlighterOpen || bookmarkFeedback) && (
+            {(highlighterOpen || activePen || bookmarkFeedback) && (
               <motion.div
                 initial={{ opacity: 0, y: -6 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -1880,7 +1946,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                     {bookmarkFeedback}
                   </span>
                 )}
-                {highlighterOpen && (
+                {(highlighterOpen || activePen) && (
                   <HighlighterToolbar activePen={activePen} onSelectPen={setActivePen} />
                 )}
               </motion.div>
@@ -1963,6 +2029,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
             {/* Book Body (Spread on Desktop, Active Single Page on Mobile) */}
             <div
+              ref={readingAreaRef}
               className={
                 focusMode
                   ? 'relative grid h-full w-full grid-cols-1 overflow-y-auto [perspective:2000px] md:grid-cols-2 md:gap-[2px]'
@@ -2169,8 +2236,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                       : ''
                                   }
                                 >
-                                  <button
-                                    type="button"
+                                  <span
+                                    role="button"
+                                    tabIndex={0}
                                     data-word-index={index}
                                     data-active-word={isActive ? 'true' : undefined}
                                     onPointerDown={(e) => {
@@ -2185,7 +2253,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                       }
                                     }}
                                     onClick={() => {
-                                      if (!activePenColor) seek(index)
+                                      if (activePenColor) return
+                                      if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+                                        return
+                                      }
+                                      seek(index)
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if ((e.key === 'Enter' || e.key === ' ') && !activePenColor) {
+                                        e.preventDefault()
+                                        seek(index)
+                                      }
                                     }}
                                     style={
                                       markerColor && !isActive
@@ -2193,7 +2271,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                         : undefined
                                     }
                                     className={`mr-[0.22em] inline rounded-[3px] text-left transition-all duration-150 ${
-                                      activePenColor ? 'cursor-crosshair' : 'cursor-pointer'
+                                      activePenColor ? 'cursor-crosshair select-none' : 'cursor-text select-text'
                                     } ${
                                       dimmed ? 'opacity-35' : ''
                                     } ${
@@ -2206,7 +2284,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                     aria-label={`Pular para ${word.p.replace(/\n/g, '')}`}
                                   >
                                     {word.p.replace(/\n/g, '')}
-                                  </button>
+                                  </span>
                                   {word.p.includes('\n\n') ? null : ' '}
                                 </span>
                               )

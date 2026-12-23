@@ -239,7 +239,11 @@ export function PdfPageSheet({
         />
 
         {/* Camada interativa de sincronização de palavras sobre o Canvas */}
-        <div className={`absolute inset-0 select-none overflow-hidden ${activePenColor ? 'touch-none' : ''}`}>
+        <div
+          className={`absolute inset-0 overflow-hidden ${
+            activePenColor ? 'select-none touch-none' : 'select-text'
+          }`}
+        >
           {wordPositions.map((pos, posIdx) => {
             const isActive = pos.wordIndex === activeWordIndex
             const isDraggingWord =
@@ -269,9 +273,10 @@ export function PdfPageSheet({
             }
 
             return (
-              <button
+              <span
                 key={`${pos.wordIndex}-${posIdx}`}
-                type="button"
+                role="button"
+                tabIndex={0}
                 data-word-index={pos.wordIndex}
                 onPointerDown={(e) => {
                   if (activePenColor && onWordPointerDown) {
@@ -285,13 +290,23 @@ export function PdfPageSheet({
                   }
                 }}
                 onClick={() => {
-                  if (!activePenColor) {
+                  if (activePenColor) return
+                  if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+                    return
+                  }
+                  onWordClick(pos.wordIndex)
+                }}
+                onKeyDown={(e) => {
+                  if ((e.key === 'Enter' || e.key === ' ') && !activePenColor) {
+                    e.preventDefault()
                     onWordClick(pos.wordIndex)
                   }
                 }}
                 title={pos.text}
-                className={`absolute transition-all duration-100 ${
-                  activePenColor ? 'cursor-crosshair' : 'cursor-pointer hover:bg-amber-500/15'
+                className={`absolute block overflow-hidden whitespace-pre leading-none text-transparent selection:bg-amber-400/35 selection:text-transparent transition-all duration-100 ${
+                  activePenColor
+                    ? 'cursor-crosshair select-none'
+                    : 'cursor-text select-text hover:bg-amber-500/15'
                 } ${highlightClasses}`}
                 style={{
                   left: `${pos.leftPercent}%`,
@@ -307,7 +322,9 @@ export function PdfPageSheet({
                     : {}),
                 }}
                 aria-label={`Pular áudio para: ${pos.text}`}
-              />
+              >
+                {pos.text}{' '}
+              </span>
             )
           })}
         </div>
