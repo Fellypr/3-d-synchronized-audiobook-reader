@@ -1,5 +1,6 @@
 export {
   AI_EXPLAIN_LIMITS,
+  AI_QUIZ_LIMITS,
   getAiConfig,
   getSafeAiConfigSummary,
   resetAiConfigCache,
@@ -22,11 +23,24 @@ export {
   classifyExplainMode,
   buildExplainSelectionPrompt,
   buildReaderTutorPrompt,
+  buildStudyQuizPrompt,
   type ExplainMode,
   type ExplainSelectionPromptInput,
   type ExplainSelectionPromptOutput,
   type ReaderTutorPromptInput,
+  type StudyQuizPromptInput,
+  type StudyQuizPromptOutput,
 } from './prompts'
+
+export {
+  buildQuizCacheKey,
+  getQuizCache,
+  setQuizCache,
+  clearQuizCache,
+  type StudyQuizData,
+  type StudyQuizQuestion,
+  type QuizCacheKeyInput,
+} from './quiz-cache'
 
 export {
   normalizeExplainKeyPart,

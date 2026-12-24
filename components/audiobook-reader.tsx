@@ -49,6 +49,7 @@ import { useAudioPlayerController } from '@/hooks/use-audio-player-controller'
 import { useFullscreen } from '@/hooks/use-fullscreen'
 import { useTextSelection, type TextSelectionState } from '@/hooks/use-text-selection'
 import { useTutorExplain } from '@/hooks/use-tutor-explain'
+import { useStudyQuiz } from '@/hooks/use-study-quiz'
 import { SelectionTranslatorPopover } from '@/components/reader/selection-translator-popover'
 import { StudyModeSidebar } from '@/components/study-mode-sidebar'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
@@ -1207,6 +1208,110 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     [buildSelectionContext, explainSelection]
   )
 
+  const {
+    status: studyQuizStatus,
+    isGenerating: isGeneratingQuiz,
+    questionCount: studyQuestionCount,
+    setQuestionCount: setStudyQuestionCount,
+    quiz: studyQuiz,
+    currentIndex: studyQuizIndex,
+    answers: studyQuizAnswers,
+    score: studyQuizScore,
+    error: studyQuizError,
+    generateQuiz: generateStudyQuiz,
+    selectAnswer: selectStudyQuizAnswer,
+    nextQuestion: nextStudyQuizQuestion,
+    resetQuiz: resetStudyQuiz,
+  } = useStudyQuiz()
+
+  const buildReadExcerptForQuiz = useCallback(() => {
+    if (words.length === 0) {
+      return { readExcerpt: '', bookTitle: title || null, chapter: null, highlights: [] as string[] }
+    }
+
+    const currentPageNum = page * 2 + 1
+    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+
+    // Anti-spoiler boundary: never include words beyond what the user has read/viewed
+    let pageEndIdx = Math.min(words.length - 1, (page + 1) * wordsPerPage * 2 - 1)
+    if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+      const leftRange = pdfPageRanges.find(
+        (r) => r.pageNumber === currentPageNum && r.endWordIndex >= 0
+      )
+      const rightRange = pdfPageRanges.find(
+        (r) => r.pageNumber === currentPageNum + 1 && r.endWordIndex >= 0
+      )
+      const visibleEnd = rightRange?.endWordIndex ?? leftRange?.endWordIndex
+      if (typeof visibleEnd === 'number' && visibleEnd >= 0) {
+        pageEndIdx = Math.min(words.length - 1, visibleEnd)
+      }
+    }
+
+    const readUpToIndex = Math.min(
+      words.length - 1,
+      active > 25 ? active : Math.max(active, pageEndIdx)
+    )
+    const windowStart = Math.max(0, readUpToIndex - 420)
+
+    let excerpt = words
+      .slice(windowStart, readUpToIndex + 1)
+      .map((w) => w.p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ')
+
+    // Trim leading broken sentence fragment cleanly
+    if (windowStart > 0) {
+      const firstSentenceBreak = excerpt.search(/[.!?]\s+/)
+      if (firstSentenceBreak !== -1 && firstSentenceBreak < excerpt.length * 0.35) {
+        excerpt = excerpt.slice(firstSentenceBreak + 1).trim()
+      }
+    }
+
+    if (excerpt.length > 2400) {
+      excerpt = excerpt.slice(excerpt.length - 2400).trim()
+      const cleanStart = excerpt.search(/[.!?]\s+/)
+      if (cleanStart !== -1 && cleanStart < 400) {
+        excerpt = excerpt.slice(cleanStart + 1).trim()
+      }
+    }
+
+    const recentHighlights = bookmarks
+      .filter((bm) => bm.wordIndex <= readUpToIndex && bm.selectedText?.trim())
+      .slice(0, 3)
+      .map((bm) => bm.selectedText.trim().slice(0, 140))
+
+    return {
+      readExcerpt: excerpt,
+      bookTitle: title || null,
+      chapter: section || chapter || null,
+      highlights: recentHighlights,
+    }
+  }, [active, bookmarks, outlineItems, page, pdfDoc, pdfPageRanges, title, viewMode, words, wordsPerPage])
+
+  const handleGenerateStudyQuestions = useCallback(
+    (skipCache = false) => {
+      const payload = buildReadExcerptForQuiz()
+      void generateStudyQuiz(
+        {
+          readExcerpt: payload.readExcerpt,
+          bookTitle: payload.bookTitle,
+          chapter: payload.chapter,
+          highlights: payload.highlights,
+          questionCount: studyQuestionCount,
+        },
+        { skipCache }
+      )
+    },
+    [buildReadExcerptForQuiz, generateStudyQuiz, studyQuestionCount]
+  )
+
+  const handleCloseStudyMode = useCallback(() => {
+    setStudyModeOpen(false)
+    if (studyQuizStatus === 'error') {
+      resetStudyQuiz()
+    }
+  }, [resetStudyQuiz, studyQuizStatus])
+
   const handleApplySelectionHighlight = useCallback(
     (sel: TextSelectionState, categoryId: BookmarkCategoryId) => {
       if (!sel.wordRange) return
@@ -1671,7 +1776,19 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       {/* Sidebar Fixa do Modo Estudo (100vh sobrepondo tudo) */}
       <StudyModeSidebar
         open={studyModeOpen}
-        onClose={() => setStudyModeOpen(false)}
+        onClose={handleCloseStudyMode}
+        onGenerateQuestions={handleGenerateStudyQuestions}
+        isGenerating={isGeneratingQuiz}
+        status={studyQuizStatus}
+        questionCount={studyQuestionCount}
+        onSelectQuestionCount={setStudyQuestionCount}
+        quiz={studyQuiz}
+        currentIndex={studyQuizIndex}
+        answers={studyQuizAnswers}
+        score={studyQuizScore}
+        error={studyQuizError}
+        onSelectAnswer={selectStudyQuizAnswer}
+        onNextQuestion={nextStudyQuizQuestion}
       />
 
       {/* Refined Header */}

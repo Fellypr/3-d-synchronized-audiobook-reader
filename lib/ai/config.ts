@@ -32,6 +32,18 @@ export const AI_EXPLAIN_LIMITS = {
   serverCacheTtlMs: 24 * 60 * 60 * 1000,
 } as const
 
+export const AI_QUIZ_LIMITS = {
+  minQuestions: 3,
+  maxQuestions: 5,
+  defaultQuestions: 3,
+  minExcerptChars: 80,
+  maxExcerptChars: 2400,
+  maxHighlightsChars: 300,
+  maxOutputTokens: 750,
+  serverCacheMaxEntries: 200,
+  serverCacheTtlMs: 12 * 60 * 60 * 1000,
+} as const
+
 const DEFAULT_MODEL = 'hermes-agent'
 const DEFAULT_TIMEOUT_MS = 25000
 const DEFAULT_MAX_TOKENS = 1024
