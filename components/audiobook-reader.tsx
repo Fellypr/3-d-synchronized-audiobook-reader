@@ -23,7 +23,7 @@ import {
 } from 'lucide-react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import { mapPdfDocumentToWords, type PageWordRange, type WordPosition } from '@/lib/books/pdf-sync'
-import { extractBookOutline } from '@/lib/books/outline'
+import { buildOutlineFromMapChapters, extractBookOutline } from '@/lib/books/outline'
 import {
   extractRangeAnchor,
   extractTextAnchor,
@@ -31,7 +31,7 @@ import {
   resolveBookmarkRange,
   resolveBookmarkWordIndex,
 } from '@/lib/books/bookmark-anchor'
-import type { BookIndexItem } from '@/types/book-index'
+import type { BookIndexItem, BookMapChapter } from '@/types/book-index'
 import {
   getCategoryConfig,
   type BookmarkCategoryId,
@@ -83,6 +83,71 @@ function storageKey(prefix: string, bookName: string) {
   return `${prefix}_${bookName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
 }
 
+function extractMapChapters(payload: unknown, totalWords: number): BookMapChapter[] {
+  if (!payload || Array.isArray(payload) || typeof payload !== 'object') return []
+  const rawChapters = (payload as { chapters?: unknown }).chapters
+  if (!Array.isArray(rawChapters) || rawChapters.length === 0) return []
+
+  const maxWordIndex = Math.max(0, totalWords - 1)
+  const valid = rawChapters
+    .filter((item): item is Record<string, unknown> => {
+      if (!item || typeof item !== 'object') return false
+      const rec = item as Record<string, unknown>
+      return (
+        typeof rec.title === 'string' &&
+        rec.title.trim().length > 0 &&
+        typeof rec.wordIndex === 'number' &&
+        Number.isFinite(rec.wordIndex)
+      )
+    })
+    .map((rec, idx) => {
+      const wordIndex = Math.max(0, Math.min(maxWordIndex, Math.floor(rec.wordIndex as number)))
+      const rawEnd =
+        typeof rec.endWordIndex === 'number' && Number.isFinite(rec.endWordIndex)
+          ? Math.max(wordIndex, Math.min(maxWordIndex, Math.floor(rec.endWordIndex)))
+          : null
+      const startTime =
+        typeof rec.startTime === 'number' && Number.isFinite(rec.startTime) ? rec.startTime : 0
+      const page =
+        typeof rec.page === 'number' && Number.isFinite(rec.page) ? Math.floor(rec.page) : null
+      const source: 'outline' | 'heading' | undefined =
+        rec.source === 'outline' || rec.source === 'heading' ? rec.source : undefined
+
+      return {
+        id:
+          typeof rec.id === 'string' && rec.id.trim().length > 0
+            ? rec.id.trim()
+            : `ch-${idx + 1}`,
+        title: (rec.title as string).trim(),
+        wordIndex,
+        endWordIndex: rawEnd ?? maxWordIndex,
+        startTime,
+        page,
+        source,
+        _hasExplicitEnd: rawEnd !== null,
+      }
+    })
+    .sort((a, b) => a.wordIndex - b.wordIndex)
+
+  return valid.map((ch, idx) => {
+    const next = valid[idx + 1]
+    const computedEnd = ch._hasExplicitEnd
+      ? ch.endWordIndex
+      : next
+        ? Math.max(ch.wordIndex, next.wordIndex - 1)
+        : maxWordIndex
+    return {
+      id: ch.id,
+      title: ch.title,
+      wordIndex: ch.wordIndex,
+      endWordIndex: computedEnd,
+      startTime: ch.startTime,
+      page: ch.page,
+      source: ch.source,
+    }
+  })
+}
+
 export function AudiobookReader({ userName, bookId }: { userName?: string; bookId?: string }) {
   const router = useRouter()
   const [words, setWords] = useState<Word[]>(() => makeWords(demoText))
@@ -99,7 +164,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   const [highlight, setHighlight] = useState('blue')
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [indexOpen, setIndexOpen] = useState(false)
+  const [mapChapters, setMapChapters] = useState<BookMapChapter[]>([])
   const [outlineItems, setOutlineItems] = useState<BookIndexItem[]>([])
+  const [selectedStudyChapterId, setSelectedStudyChapterId] = useState<string | null>(null)
   const [uploadOpen, setUploadOpen] = useState(false)
   const [bookmarked, setBookmarked] = useState(false)
   const [bookmarks, setBookmarks] = useState<BookmarkItem[]>([])
@@ -216,10 +283,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   ]
   const duration = audioDuration ?? Math.max(1, (words.at(-1)?.f ?? 1) + 0.5)
 
-  // Extract or generate Outline whenever PDF or totalPages changes
+  // Extract or generate Outline whenever mapChapters, PDF, or totalPages changes
   useEffect(() => {
     let cancelled = false
     async function loadOutline() {
+      if (mapChapters.length > 0) {
+        const mapped = buildOutlineFromMapChapters(mapChapters, pdfPageRanges, wordsPerPage)
+        if (!cancelled) {
+          setOutlineItems(mapped)
+        }
+        return
+      }
       const result = await extractBookOutline(pdfDoc, totalPages)
       if (!cancelled) {
         setOutlineItems(result.items)
@@ -229,7 +303,31 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     return () => {
       cancelled = true
     }
-  }, [pdfDoc, totalPages])
+  }, [mapChapters, pdfDoc, pdfPageRanges, totalPages, wordsPerPage])
+
+  const activeMapChapter = useMemo(() => {
+    if (mapChapters.length === 0) return null
+    const exact = mapChapters.find((ch) => active >= ch.wordIndex && active <= ch.endWordIndex)
+    if (exact) return exact
+    let candidate: BookMapChapter | null = null
+    for (const ch of mapChapters) {
+      if (ch.wordIndex <= active) {
+        candidate = ch
+      } else {
+        break
+      }
+    }
+    return candidate ?? mapChapters[0] ?? null
+  }, [active, mapChapters])
+
+  const activeChapterTitle = useMemo(() => {
+    if (activeMapChapter?.title?.trim()) {
+      return activeMapChapter.title.trim()
+    }
+    const currentPageNum = page * 2 + 1
+    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+    return section || chapter || 'Leitura'
+  }, [activeMapChapter, outlineItems, page])
 
   // Identify whether the currently active spoken word is on the right side page
   const isMobileRightPage = useMemo(() => {
@@ -524,10 +622,14 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         try {
           const jsonResponse = await fetch(savedBook.jsonUrl, { cache: 'no-store' })
           if (!jsonResponse.ok) throw new Error(`Map request failed: ${jsonResponse.status}`)
-          const jsonPayload = (await jsonResponse.json()) as Word[] | { words?: Word[] }
-          const savedWords = Array.isArray(jsonPayload) ? jsonPayload : jsonPayload.words
+          const jsonPayload = (await jsonResponse.json()) as
+            | Word[]
+            | { words?: Word[]; chapters?: BookMapChapter[] }
+          const savedWords = Array.isArray(jsonPayload) ? jsonPayload : jsonPayload?.words
           if (!Array.isArray(savedWords) || !savedWords[0]?.p || cancelled) return
           setWords(savedWords)
+          setMapChapters(extractMapChapters(jsonPayload, savedWords.length))
+          setSelectedStudyChapterId(null)
         } catch {
         } finally {
           if (!cancelled) setIsLoading(false)
@@ -796,8 +898,52 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   )
 
   const handleSelectPageFromIndex = useCallback(
-    (pageNumber: number) => {
+    (pageNumber: number, wordIndex?: number) => {
       const isMobile = typeof window !== 'undefined' && window.innerWidth < 768
+
+      if (typeof wordIndex === 'number' && Number.isFinite(wordIndex) && words.length > 0) {
+        const targetWordIndex = Math.max(0, Math.min(words.length - 1, Math.floor(wordIndex)))
+        let resolvedPage = pageNumber
+
+        if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
+          const matchedRange = pdfPageRanges.find(
+            (r) =>
+              r.startWordIndex >= 0 &&
+              targetWordIndex >= r.startWordIndex &&
+              targetWordIndex <= r.endWordIndex
+          )
+          if (matchedRange) {
+            resolvedPage = matchedRange.pageNumber
+          }
+        } else if (wordsPerPage > 0) {
+          resolvedPage = Math.floor(targetWordIndex / wordsPerPage) + 1
+        }
+
+        const targetSpread = Math.max(
+          0,
+          Math.min(totalSpreads - 1, Math.floor((resolvedPage - 1) / 2))
+        )
+        setFlipDirection(targetSpread >= page ? 1 : -1)
+        pageRef.current = targetSpread
+        setPage(targetSpread)
+        setFlip((value) => value + 1)
+
+        if (isMobile) {
+          const side: 'left' | 'right' = resolvedPage % 2 === 0 ? 'right' : 'left'
+          mobileManualSideRef.current = side
+          setMobileManualSide(side)
+        } else {
+          mobileManualSideRef.current = null
+          setMobileManualSide(null)
+        }
+
+        seek(targetWordIndex, { preservePause: true })
+        if (isMobile) {
+          setIndexOpen(false)
+        }
+        return
+      }
+
       const targetSpread = Math.max(0, Math.min(totalSpreads - 1, Math.floor((pageNumber - 1) / 2)))
       if (isMobile) {
         setFlipDirection(targetSpread >= page ? 1 : -1)
@@ -815,12 +961,12 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       } else {
         navigate(targetSpread)
       }
-      if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      if (isMobile) {
         setIndexOpen(false)
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [navigate, page, pdfDoc, pdfPageRanges, totalSpreads, viewMode, words]
+    [navigate, page, pdfDoc, pdfPageRanges, totalSpreads, viewMode, words, wordsPerPage]
   )
 
   // Carregar marcadores salvos do livro
@@ -1224,15 +1370,10 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     resetQuiz: resetStudyQuiz,
   } = useStudyQuiz()
 
-  const buildReadExcerptForQuiz = useCallback(() => {
-    if (words.length === 0) {
-      return { readExcerpt: '', bookTitle: title || null, chapter: null, highlights: [] as string[] }
-    }
-
+  // Anti-spoiler boundary: never include words beyond what the user has read/viewed
+  const readUpToIndex = useMemo(() => {
+    if (words.length === 0) return 0
     const currentPageNum = page * 2 + 1
-    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
-
-    // Anti-spoiler boundary: never include words beyond what the user has read/viewed
     let pageEndIdx = Math.min(words.length - 1, (page + 1) * wordsPerPage * 2 - 1)
     if (pdfDoc && viewMode === 'sheet' && pdfPageRanges.length > 0) {
       const leftRange = pdfPageRanges.find(
@@ -1247,50 +1388,127 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
       }
     }
 
-    const readUpToIndex = Math.min(
+    return Math.min(
       words.length - 1,
       active > 25 ? active : Math.max(active, pageEndIdx)
     )
-    const windowStart = Math.max(0, readUpToIndex - 420)
+  }, [active, page, pdfDoc, pdfPageRanges, viewMode, words.length, wordsPerPage])
 
-    let excerpt = words
-      .slice(windowStart, readUpToIndex + 1)
-      .map((w) => w.p.replace(/\s+/g, ' ').trim())
-      .filter(Boolean)
-      .join(' ')
+  // Only expose chapters that the user has already reached (zero spoilers)
+  const availableStudyChapters = useMemo(() => {
+    if (mapChapters.length === 0 || words.length === 0) return []
+    return mapChapters
+      .filter((ch) => ch.wordIndex <= readUpToIndex)
+      .map((ch) => ({ id: ch.id, title: ch.title }))
+  }, [mapChapters, readUpToIndex, words.length])
 
-    // Trim leading broken sentence fragment cleanly
-    if (windowStart > 0) {
-      const firstSentenceBreak = excerpt.search(/[.!?]\s+/)
-      if (firstSentenceBreak !== -1 && firstSentenceBreak < excerpt.length * 0.35) {
-        excerpt = excerpt.slice(firstSentenceBreak + 1).trim()
+  useEffect(() => {
+    if (
+      selectedStudyChapterId &&
+      !availableStudyChapters.some((ch) => ch.id === selectedStudyChapterId)
+    ) {
+      setSelectedStudyChapterId(null)
+    }
+  }, [availableStudyChapters, selectedStudyChapterId])
+
+  const buildReadExcerptForQuiz = useCallback(
+    (targetChapterId?: string | null) => {
+      if (words.length === 0) {
+        return { readExcerpt: '', bookTitle: title || null, chapter: null, highlights: [] as string[] }
       }
-    }
 
-    if (excerpt.length > 2400) {
-      excerpt = excerpt.slice(excerpt.length - 2400).trim()
-      const cleanStart = excerpt.search(/[.!?]\s+/)
-      if (cleanStart !== -1 && cleanStart < 400) {
-        excerpt = excerpt.slice(cleanStart + 1).trim()
+      const currentPageNum = page * 2 + 1
+      const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+
+      const targetChapter = targetChapterId
+        ? mapChapters.find((ch) => ch.id === targetChapterId && ch.wordIndex <= readUpToIndex) ?? null
+        : null
+
+      const currentRealChapter =
+        !targetChapter && mapChapters.length > 0
+          ? mapChapters.find(
+              (ch) =>
+                active >= ch.wordIndex &&
+                active <= ch.endWordIndex &&
+                ch.wordIndex <= readUpToIndex
+            ) ?? null
+          : null
+
+      let sliceStart: number
+      let sliceEnd: number
+      let chapterLabel: string | null
+
+      if (targetChapter) {
+        sliceStart = Math.max(0, targetChapter.wordIndex)
+        sliceEnd = Math.max(sliceStart, Math.min(targetChapter.endWordIndex, readUpToIndex))
+        chapterLabel = targetChapter.title
+      } else if (currentRealChapter) {
+        sliceStart = Math.max(0, currentRealChapter.wordIndex)
+        sliceEnd = Math.max(sliceStart, Math.min(currentRealChapter.endWordIndex, readUpToIndex))
+        chapterLabel = currentRealChapter.title
+      } else {
+        sliceStart = Math.max(0, readUpToIndex - 420)
+        sliceEnd = readUpToIndex
+        chapterLabel = section || chapter || null
       }
-    }
 
-    const recentHighlights = bookmarks
-      .filter((bm) => bm.wordIndex <= readUpToIndex && bm.selectedText?.trim())
-      .slice(0, 3)
-      .map((bm) => bm.selectedText.trim().slice(0, 140))
+      let excerpt = words
+        .slice(sliceStart, sliceEnd + 1)
+        .map((w) => w.p.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' ')
 
-    return {
-      readExcerpt: excerpt,
-      bookTitle: title || null,
-      chapter: section || chapter || null,
-      highlights: recentHighlights,
-    }
-  }, [active, bookmarks, outlineItems, page, pdfDoc, pdfPageRanges, title, viewMode, words, wordsPerPage])
+      // Trim leading broken sentence fragment cleanly only when slicing mid-text
+      if (!targetChapter && !currentRealChapter && sliceStart > 0) {
+        const firstSentenceBreak = excerpt.search(/[.!?]\s+/)
+        if (firstSentenceBreak !== -1 && firstSentenceBreak < excerpt.length * 0.35) {
+          excerpt = excerpt.slice(firstSentenceBreak + 1).trim()
+        }
+      }
+
+      if (excerpt.length > 2400) {
+        if (targetChapter) {
+          excerpt = excerpt.slice(0, 2400).trim()
+          const lastSentenceBreak = Math.max(
+            excerpt.lastIndexOf('. '),
+            excerpt.lastIndexOf('! '),
+            excerpt.lastIndexOf('? ')
+          )
+          if (lastSentenceBreak > 1600) {
+            excerpt = excerpt.slice(0, lastSentenceBreak + 1).trim()
+          }
+        } else {
+          excerpt = excerpt.slice(excerpt.length - 2400).trim()
+          const cleanStart = excerpt.search(/[.!?]\s+/)
+          if (cleanStart !== -1 && cleanStart < 400) {
+            excerpt = excerpt.slice(cleanStart + 1).trim()
+          }
+        }
+      }
+
+      const recentHighlights = bookmarks
+        .filter(
+          (bm) =>
+            bm.wordIndex >= sliceStart &&
+            bm.wordIndex <= sliceEnd &&
+            bm.selectedText?.trim()
+        )
+        .slice(0, 3)
+        .map((bm) => bm.selectedText.trim().slice(0, 140))
+
+      return {
+        readExcerpt: excerpt,
+        bookTitle: title || null,
+        chapter: chapterLabel,
+        highlights: recentHighlights,
+      }
+    },
+    [active, bookmarks, mapChapters, outlineItems, page, readUpToIndex, title, words]
+  )
 
   const handleGenerateStudyQuestions = useCallback(
     (skipCache = false) => {
-      const payload = buildReadExcerptForQuiz()
+      const payload = buildReadExcerptForQuiz(selectedStudyChapterId)
       void generateStudyQuiz(
         {
           readExcerpt: payload.readExcerpt,
@@ -1302,7 +1520,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         { skipCache }
       )
     },
-    [buildReadExcerptForQuiz, generateStudyQuiz, studyQuestionCount]
+    [buildReadExcerptForQuiz, generateStudyQuiz, selectedStudyChapterId, studyQuestionCount]
   )
 
   const handleCloseStudyMode = useCallback(() => {
@@ -1513,9 +1731,14 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   }
 
   async function loadJson(file: File) {
-    const parsed = JSON.parse(await file.text())
-    if (Array.isArray(parsed) && parsed[0]?.p) {
-      setWords(parsed)
+    const parsed = JSON.parse(await file.text()) as
+      | Word[]
+      | { words?: Word[]; chapters?: BookMapChapter[] }
+    const parsedWords = Array.isArray(parsed) ? parsed : parsed?.words
+    if (Array.isArray(parsedWords) && parsedWords[0]?.p) {
+      setWords(parsedWords)
+      setMapChapters(extractMapChapters(parsed, parsedWords.length))
+      setSelectedStudyChapterId(null)
       setTitle(file.name.replace(/\.json$/i, ''))
       pageRef.current = 0
       activeRef.current = 0
@@ -1541,6 +1764,8 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
 
   function loadDemo() {
     setWords(makeWords(demoText))
+    setMapChapters([])
+    setSelectedStudyChapterId(null)
     setTitle('Entendendo Algoritmos')
     pageRef.current = 0
     activeRef.current = 0
@@ -1741,6 +1966,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         items={outlineItems}
         currentPage={page * 2 + 1}
         currentSpreadPage={Math.min(page * 2 + 2, totalPages)}
+        activeWordIndex={active}
         totalPages={totalPages}
         onSelectPage={handleSelectPageFromIndex}
         bookmarks={bookmarks}
@@ -1789,6 +2015,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         error={studyQuizError}
         onSelectAnswer={selectStudyQuizAnswer}
         onNextQuestion={nextStudyQuizQuestion}
+        availableChapters={availableStudyChapters}
+        selectedChapterId={selectedStudyChapterId}
+        onSelectChapter={setSelectedStudyChapterId}
       />
 
       {/* Refined Header */}
@@ -2090,8 +2319,11 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
           <div className="mb-3.5 sm:mb-5 flex flex-col gap-2.5">
             <div className="flex items-center justify-between gap-2.5">
               <div className="min-w-0">
-                <p className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/80">
-                  Capítulo 01
+                <p
+                  className="text-[10px] sm:text-xs font-semibold uppercase tracking-[0.2em] text-amber-400/80 truncate"
+                  title={activeChapterTitle}
+                >
+                  {activeChapterTitle}
                 </p>
                 <p className="mt-0.5 text-[11px] sm:text-xs text-[#9fa7b5] truncate">
                   {Math.round((active / Math.max(1, words.length - 1)) * 100)}% concluído · {words.length.toLocaleString('pt-BR')} palavras
@@ -2788,6 +3020,7 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
               state={audioPlayerState}
               actions={audioControllerActions}
               subtitle={
+                activeMapChapter?.title?.trim() ||
                 findActiveChapterAndSection(outlineItems, page * 2 + 1).section ||
                 findActiveChapterAndSection(outlineItems, page * 2 + 1).chapter ||
                 `Página ${page * 2 + 1} de ${totalPages}`

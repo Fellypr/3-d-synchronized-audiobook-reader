@@ -1,5 +1,6 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { BookIndexItem, BookOutlineResult } from '@/types/book-index'
+import type { PageWordRange } from '@/lib/books/pdf-sync'
+import type { BookIndexItem, BookMapChapter, BookOutlineResult } from '@/types/book-index'
 
 type RawPdfOutlineNode = {
   title: string
@@ -129,6 +130,57 @@ export function generateFallbackOutline(totalPages: number): BookIndexItem[] {
   }
 
   return items
+}
+
+/**
+ * Converts chapters extracted by the Oracle VM word-map into BookIndexItem[]
+ * with accurate pageNumber, wordIndex, and startTime.
+ */
+export function buildOutlineFromMapChapters(
+  chapters: BookMapChapter[],
+  pdfPageRanges?: PageWordRange[],
+  wordsPerPage?: number
+): BookIndexItem[] {
+  if (!Array.isArray(chapters) || chapters.length === 0) return []
+
+  const validRanges = Array.isArray(pdfPageRanges)
+    ? pdfPageRanges.filter((r) => r.startWordIndex >= 0 && r.endWordIndex >= r.startWordIndex)
+    : []
+
+  const resolvePageNumber = (chapter: BookMapChapter): number => {
+    const wordIdx = Math.max(0, Math.floor(chapter.wordIndex))
+
+    if (validRanges.length > 0) {
+      const exactRange = validRanges.find(
+        (r) => wordIdx >= r.startWordIndex && wordIdx <= r.endWordIndex
+      )
+      if (exactRange) return exactRange.pageNumber
+
+      const nextRange = validRanges.find((r) => r.startWordIndex >= wordIdx)
+      if (nextRange) return nextRange.pageNumber
+
+      const lastRange = validRanges[validRanges.length - 1]
+      if (lastRange) return lastRange.pageNumber
+    }
+
+    if (typeof chapter.page === 'number' && Number.isFinite(chapter.page) && chapter.page >= 1) {
+      return Math.floor(chapter.page)
+    }
+
+    if (typeof wordsPerPage === 'number' && Number.isFinite(wordsPerPage) && wordsPerPage > 0) {
+      return Math.floor(wordIdx / wordsPerPage) + 1
+    }
+
+    return 1
+  }
+
+  return chapters.map((chapter, index) => ({
+    id: chapter.id?.trim() || `map-ch-${index + 1}`,
+    title: chapter.title?.trim() || `Capítulo ${index + 1}`,
+    pageNumber: resolvePageNumber(chapter),
+    wordIndex: chapter.wordIndex,
+    startTime: chapter.startTime,
+  }))
 }
 
 /**

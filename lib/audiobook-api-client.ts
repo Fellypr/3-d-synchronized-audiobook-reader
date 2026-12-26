@@ -3,6 +3,8 @@
  * Suporta túnel de logs e progresso em tempo real via Server-Sent Events (SSE).
  */
 
+import type { BookMapChapter } from '@/types/book-index'
+
 export type WordTiming = {
   p: string
   i: number
@@ -48,6 +50,7 @@ export type ProcessBookResult = {
   audioUrl: string
   mapaUrl: string
   words: WordTiming[]
+  chapters?: BookMapChapter[]
   durationSeconds: number
   totalWords: number
   audioBlob: Blob
@@ -117,12 +120,27 @@ export class AudiobookApiClient {
     url?: string,
     inlineWords?: any,
     signal?: AbortSignal
-  ): Promise<{ words: WordTiming[]; jsonBlob: Blob }> {
+  ): Promise<{ words: WordTiming[]; chapters?: BookMapChapter[]; jsonBlob: Blob }> {
     let words: WordTiming[] = []
+    let chapters: BookMapChapter[] | undefined
+    let rawJsonText: string | null = null
+    let rawPayload: unknown = null
 
     if (Array.isArray(inlineWords) && inlineWords.length > 0) {
       words = inlineWords
-    } else if (url) {
+      rawPayload = inlineWords
+    } else if (inlineWords && typeof inlineWords === 'object') {
+      const candidateWords = inlineWords.words || inlineWords.mapa
+      if (Array.isArray(candidateWords) && candidateWords.length > 0) {
+        words = candidateWords
+        rawPayload = inlineWords
+        if (Array.isArray(inlineWords.chapters)) {
+          chapters = inlineWords.chapters
+        }
+      }
+    }
+
+    if (words.length === 0 && url) {
       const resolved = this.resolveUrl(url)
       const sep = resolved.includes('?') ? '&' : '?'
       const freshUrl = `${resolved}${sep}_t=${Date.now()}`
@@ -134,19 +152,27 @@ export class AudiobookApiClient {
       if (!res.ok) {
         throw new Error(`Falha ao baixar o mapa de palavras da API (${res.status} ${res.statusText}). URL: ${freshUrl}`)
       }
-      const data = await res.json()
-      words = Array.isArray(data) ? data : data.words || data.mapa || []
+      rawJsonText = await res.text()
+      const data = JSON.parse(rawJsonText)
+      rawPayload = data
+      words = Array.isArray(data) ? data : data?.words || data?.mapa || []
+      if (!Array.isArray(data) && Array.isArray(data?.chapters)) {
+        chapters = data.chapters
+      }
     }
 
     if (!words || words.length === 0) {
       throw new Error('A API retornou um mapa de palavras vazio. Verifique se o documento contém texto legível e se a API gerou os tempos.')
     }
 
-    const jsonBlob = new Blob([JSON.stringify(words, null, 2)], {
-      type: 'application/json',
-    })
+    const jsonBlob = new Blob(
+      [rawJsonText !== null ? rawJsonText : JSON.stringify(rawPayload ?? words, null, 2)],
+      {
+        type: 'application/json',
+      }
+    )
 
-    return { words, jsonBlob }
+    return { words, chapters, jsonBlob }
   }
 
   /**
@@ -319,6 +345,7 @@ export class AudiobookApiClient {
         audioUrl: rawAudioUrl,
         mapaUrl: rawMapaUrl,
         words: jsonResult.words,
+        chapters: jsonResult.chapters,
         durationSeconds: jobData.duracao_segundos ?? 0,
         totalWords: jsonResult.words.length,
         audioBlob,
@@ -395,6 +422,7 @@ export class AudiobookApiClient {
             audioUrl: partialAudioUrl,
             mapaUrl: partialMapaUrl,
             words: jsonResult.words,
+            chapters: jsonResult.chapters,
             durationSeconds,
             totalWords: jsonResult.words.length,
             audioBlob,
@@ -493,6 +521,7 @@ export class AudiobookApiClient {
                 audioUrl: partialAudioUrl,
                 mapaUrl: partialMapaUrl,
                 words: jsonResult.words,
+                chapters: jsonResult.chapters,
                 durationSeconds:
                   (typeof evento.duracao_segundos === 'number'
                     ? evento.duracao_segundos
@@ -598,6 +627,7 @@ export class AudiobookApiClient {
             audioUrl: finalAudioUrl,
             mapaUrl: finalMapaUrl,
             words: jsonResult.words,
+            chapters: jsonResult.chapters,
             durationSeconds:
               (typeof evento.duracao_segundos === 'number'
                 ? evento.duracao_segundos

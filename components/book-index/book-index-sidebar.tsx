@@ -19,15 +19,33 @@ import type { BookmarkItem } from '@/types/bookmark'
 function isItemActive(
   item: BookIndexItem,
   allItems: BookIndexItem[],
-  currentPage: number
+  currentPage: number,
+  activeWordIndex?: number
 ): boolean {
-  const itemIndex = allItems.findIndex((it) => it.id === item.id)
-  const nextPage =
-    itemIndex >= 0 && itemIndex + 1 < allItems.length
-      ? allItems[itemIndex + 1].pageNumber
-      : Infinity
+  if (
+    typeof activeWordIndex === 'number' &&
+    typeof item.wordIndex === 'number' &&
+    allItems.some((it) => typeof it.wordIndex === 'number')
+  ) {
+    let activeId: string | undefined
+    for (let i = allItems.length - 1; i >= 0; i--) {
+      const cur = allItems[i]
+      if (typeof cur.wordIndex === 'number' && activeWordIndex >= cur.wordIndex) {
+        activeId = cur.id
+        break
+      }
+    }
+    return activeId === item.id
+  }
 
-  return currentPage >= item.pageNumber && currentPage < nextPage
+  let activeId: string | undefined
+  for (let i = allItems.length - 1; i >= 0; i--) {
+    if (currentPage >= allItems[i].pageNumber) {
+      activeId = allItems[i].id
+      break
+    }
+  }
+  return activeId === item.id
 }
 
 function formatAudioTime(seconds: number | null | undefined): string | null {
@@ -58,8 +76,10 @@ export function BookIndexSidebar({
   items,
   currentPage,
   currentSpreadPage,
+  activeWordIndex,
   totalPages,
   onSelectPage,
+  onSelectChapterItem,
   bookmarks = [],
   onSelectBookmark,
   onDeleteBookmark,
@@ -72,7 +92,7 @@ export function BookIndexSidebar({
     const initial = new Set<string>()
     items.forEach((parent) => {
       if (parent.items && parent.items.length > 0) {
-        if (isItemActive(parent, items, currentPage)) {
+        if (isItemActive(parent, items, currentPage, activeWordIndex)) {
           initial.add(parent.id)
         }
       }
@@ -93,18 +113,36 @@ export function BookIndexSidebar({
     })
   }
 
-  // Active section identification
+  // Active section identification (reverse scan handles multiple chapters on the same page cleanly)
   const activeChapterId = useMemo(() => {
-    for (let i = 0; i < items.length; i++) {
-      const cur = items[i]
-      const next = items[i + 1]
-      const nextStart = next ? next.pageNumber : totalPages + 1
-      if (currentPage >= cur.pageNumber && currentPage < nextStart) {
-        return cur.id
+    if (
+      typeof activeWordIndex === 'number' &&
+      items.some((it) => typeof it.wordIndex === 'number')
+    ) {
+      for (let i = items.length - 1; i >= 0; i--) {
+        const cur = items[i]
+        if (typeof cur.wordIndex === 'number' && activeWordIndex >= cur.wordIndex) {
+          return cur.id
+        }
+      }
+      return items[0]?.id
+    }
+
+    for (let i = items.length - 1; i >= 0; i--) {
+      if (currentPage >= items[i].pageNumber) {
+        return items[i].id
       }
     }
     return items[0]?.id
-  }, [currentPage, items, totalPages])
+  }, [activeWordIndex, currentPage, items])
+
+  const handleSelectItem = (item: BookIndexItem) => {
+    if (onSelectChapterItem) {
+      onSelectChapterItem(item)
+    } else {
+      onSelectPage(item.pageNumber, item.wordIndex)
+    }
+  }
 
   // Auto-expand active chapter when reading progresses
   useEffect(() => {
@@ -252,7 +290,7 @@ export function BookIndexSidebar({
                           {/* Main Chapter Row */}
                           <div
                             onClick={() => {
-                              onSelectPage(item.pageNumber)
+                              handleSelectItem(item)
                               if (hasChildren && !isExpanded) {
                                 setExpandedIds((prev) => new Set(prev).add(item.id))
                               }
@@ -310,7 +348,7 @@ export function BookIndexSidebar({
                                 return (
                                   <div
                                     key={sub.id}
-                                    onClick={() => onSelectPage(sub.pageNumber)}
+                                    onClick={() => handleSelectItem(sub)}
                                     className={`relative flex cursor-pointer items-center justify-between rounded-[6px] px-2.5 py-1.5 text-[11px] transition-all ${
                                       isSubActive
                                         ? 'bg-[#30281a] text-[#f3ba55] font-medium'

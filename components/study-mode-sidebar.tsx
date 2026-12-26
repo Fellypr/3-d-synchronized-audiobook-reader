@@ -2,7 +2,7 @@
 
 import { useEffect } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
-import { CheckCircle2, RotateCw, X, XCircle } from 'lucide-react'
+import { CheckCircle2, ChevronDown, RotateCw, X, XCircle } from 'lucide-react'
 import type {
   StudyQuestionCount,
   StudyQuizData,
@@ -24,6 +24,9 @@ export interface StudyModeSidebarProps {
   error?: string | null
   onSelectAnswer?: (optionIndex: number) => void
   onNextQuestion?: () => void
+  availableChapters?: Array<{ id: string; title: string }>
+  selectedChapterId?: string | null
+  onSelectChapter?: (chapterId: string | null) => void
 }
 
 const ASSET_BASE = '/icons/study-mode'
@@ -77,6 +80,9 @@ export function StudyModeSidebar({
   error = null,
   onSelectAnswer,
   onNextQuestion,
+  availableChapters,
+  selectedChapterId = null,
+  onSelectChapter,
 }: StudyModeSidebarProps) {
   useEffect(() => {
     if (!open) return
@@ -370,6 +376,44 @@ export function StudyModeSidebar({
                       Responda a {questionCount} perguntas sobre o que você acabou de ler.
                     </p>
                   </div>
+
+                  {/* Seletor de capítulo já lido (anti-spoiler) */}
+                  {availableChapters && availableChapters.length > 0 && onSelectChapter && (
+                    <div className="flex w-full max-w-[390px] flex-col gap-1.5 text-left">
+                      <label
+                        htmlFor="study-chapter-select"
+                        className="font-label text-[11px] font-semibold uppercase tracking-[0.14em] text-[#9fa7b5]"
+                      >
+                        Foco da revisão
+                      </label>
+                      <div className="relative">
+                        <select
+                          id="study-chapter-select"
+                          disabled={effectiveStatus === 'loading'}
+                          value={selectedChapterId ?? ''}
+                          onChange={(e) => onSelectChapter(e.target.value ? e.target.value : null)}
+                          className="w-full appearance-none rounded-[10px] border border-[#252d35] bg-[#10171f] py-2.5 pl-3.5 pr-9 font-label text-[13px] font-medium text-[#f4f1eb] outline-none transition-colors hover:border-[#e09f4c]/50 focus:border-[#e09f4c] focus:ring-1 focus:ring-[#e09f4c] disabled:opacity-60"
+                        >
+                          <option value="" className="bg-[#10171f] text-[#f4f1eb]">
+                            Trecho atual
+                          </option>
+                          {availableChapters.map((ch) => (
+                            <option
+                              key={ch.id}
+                              value={ch.id}
+                              className="bg-[#10171f] text-[#f4f1eb]"
+                            >
+                              {ch.title}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 text-[#e09f4c]"
+                        />
+                      </div>
+                    </div>
+                  )}
 
                   {/* Seletor discreto de 3 a 5 perguntas */}
                   {onSelectQuestionCount && (
