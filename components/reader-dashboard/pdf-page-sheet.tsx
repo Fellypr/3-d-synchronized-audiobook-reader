@@ -1,8 +1,9 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { WordPosition } from '@/lib/books/pdf-sync'
+import { buildContinuousHighlightRects } from '@/lib/books/highlight-rects'
 
 export type PageHighlightRange = {
   start: number
@@ -52,6 +53,17 @@ export function PdfPageSheet({
   const [resizeCount, setResizeCount] = useState(0)
 
   const isOutOfRange = pageNumber < 1 || pageNumber > pdfDoc.numPages
+
+  const continuousHighlightRects = useMemo(
+    () =>
+      buildContinuousHighlightRects(
+        wordPositions,
+        highlights,
+        dragRange,
+        activePenColor
+      ),
+    [wordPositions, highlights, dragRange, activePenColor]
+  )
 
   // Re-render when container dimensions change
   useEffect(() => {
@@ -238,7 +250,32 @@ export function PdfPageSheet({
           className={`block transition-[filter] duration-200 ${canvasBlendClass}`}
         />
 
-        {/* Camada interativa de sincronização de palavras sobre o Canvas */}
+        {/* Camada 1 (fundo): faixas contínuas de marca-texto por linha */}
+        {continuousHighlightRects.length > 0 && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 overflow-hidden"
+          >
+            {continuousHighlightRects.map((rect) => (
+              <div
+                key={rect.key}
+                className="absolute"
+                style={{
+                  left: `${rect.leftPercent}%`,
+                  top: `${rect.topPercent}%`,
+                  width: `${rect.widthPercent}%`,
+                  height: `${rect.heightPercent}%`,
+                  backgroundColor:
+                    theme === 'night' ? `${rect.color}45` : `${rect.color}55`,
+                  borderRadius: '3px',
+                  mixBlendMode: theme === 'night' ? 'screen' : 'multiply',
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Camada 2 (interativa): sincronização de palavras, seleção e cliques sobre o Canvas */}
         <div
           className={`absolute inset-0 overflow-hidden ${
             activePenColor ? 'select-none touch-none' : 'select-text'
@@ -246,16 +283,6 @@ export function PdfPageSheet({
         >
           {wordPositions.map((pos, posIdx) => {
             const isActive = pos.wordIndex === activeWordIndex
-            const isDraggingWord =
-              dragRange !== null &&
-              pos.wordIndex >= Math.min(dragRange.start, dragRange.end) &&
-              pos.wordIndex <= Math.max(dragRange.start, dragRange.end)
-            const savedHighlight = highlights.find(
-              (h) => pos.wordIndex >= h.start && pos.wordIndex <= h.end
-            )
-            const markerColor = isDraggingWord
-              ? activePenColor
-              : savedHighlight?.color ?? null
 
             let highlightClasses = ''
             if (isActive) {
@@ -313,13 +340,6 @@ export function PdfPageSheet({
                   top: `${pos.topPercent}%`,
                   width: `${pos.widthPercent}%`,
                   height: `${pos.heightPercent}%`,
-                  ...(markerColor && !isActive
-                    ? {
-                        backgroundColor: theme === 'night' ? `${markerColor}45` : `${markerColor}55`,
-                        borderRadius: '3px',
-                        mixBlendMode: theme === 'night' ? 'screen' : 'multiply',
-                      }
-                    : {}),
                 }}
                 aria-label={`Pular áudio para: ${pos.text}`}
               >

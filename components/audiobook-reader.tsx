@@ -2917,20 +2917,47 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                           />
 
                           <div className={`${textColors} ${activePen ? 'select-none touch-none cursor-crosshair' : 'select-text'} leading-relaxed`}>
-                            {side.map((word) => {
+                            {side.map((word, wordSideIdx) => {
                               const index = words.indexOf(word)
                               const isActive = index === active
                               const dimmed = highlight === 'focus' && active !== index
-                              const isDraggingWord =
-                                dragRange !== null &&
-                                index >= Math.min(dragRange.start, dragRange.end) &&
-                                index <= Math.max(dragRange.start, dragRange.end)
-                              const savedHighlight = highlightRanges.find(
-                                (h) => index >= h.start && index <= h.end
-                              )
-                              const markerColor = isDraggingWord
-                                ? activePenColor
-                                : savedHighlight?.color ?? null
+                              const getMarkerColorForIndex = (idx: number): string | null => {
+                                if (
+                                  dragRange !== null &&
+                                  idx >= Math.min(dragRange.start, dragRange.end) &&
+                                  idx <= Math.max(dragRange.start, dragRange.end)
+                                ) {
+                                  return activePenColor
+                                }
+                                return (
+                                  highlightRanges.find((h) => idx >= h.start && idx <= h.end)
+                                    ?.color ?? null
+                                )
+                              }
+                              const markerColor = getMarkerColorForIndex(index)
+                              const prevWord = wordSideIdx > 0 ? side[wordSideIdx - 1] : null
+                              const nextWord =
+                                wordSideIdx + 1 < side.length ? side[wordSideIdx + 1] : null
+                              const prevMarkerColor =
+                                prevWord && !prevWord.p.includes('\n')
+                                  ? getMarkerColorForIndex(words.indexOf(prevWord))
+                                  : null
+                              const nextMarkerColor =
+                                nextWord && !word.p.includes('\n')
+                                  ? getMarkerColorForIndex(words.indexOf(nextWord))
+                                  : null
+                              const hasMarker = Boolean(markerColor && !isActive)
+                              const connectsPrev = hasMarker && prevMarkerColor === markerColor
+                              const connectsNext = hasMarker && nextMarkerColor === markerColor
+                              const roundedClass = !hasMarker
+                                ? 'rounded-[3px]'
+                                : connectsPrev && connectsNext
+                                  ? 'rounded-none'
+                                  : connectsPrev
+                                    ? 'rounded-r-[3px]'
+                                    : connectsNext
+                                      ? 'rounded-l-[3px]'
+                                      : 'rounded-[3px]'
 
                               return (
                                 <span
@@ -2973,11 +3000,17 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                       }
                                     }}
                                     style={
-                                      markerColor && !isActive
-                                        ? { backgroundColor: `${markerColor}4D` }
+                                      hasMarker && markerColor
+                                        ? {
+                                            backgroundColor: `${markerColor}4D`,
+                                            boxDecorationBreak: 'clone',
+                                            WebkitBoxDecorationBreak: 'clone',
+                                          }
                                         : undefined
                                     }
-                                    className={`mr-[0.22em] inline rounded-[3px] text-left transition-all duration-150 ${
+                                    className={`${
+                                      connectsNext ? 'pr-[0.22em]' : 'mr-[0.22em]'
+                                    } inline ${roundedClass} py-[0.06em] text-left transition-all duration-150 ${
                                       activePenColor ? 'cursor-crosshair select-none' : 'cursor-text select-text'
                                     } ${
                                       dimmed ? 'opacity-35' : ''
@@ -2991,8 +3024,9 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
                                     aria-label={`Pular para ${word.p.replace(/\n/g, '')}`}
                                   >
                                     {word.p.replace(/\n/g, '')}
+                                    {connectsNext && !word.p.includes('\n\n') ? ' ' : null}
                                   </span>
-                                  {word.p.includes('\n\n') ? null : ' '}
+                                  {connectsNext || word.p.includes('\n\n') ? null : ' '}
                                 </span>
                               )
                             })}
