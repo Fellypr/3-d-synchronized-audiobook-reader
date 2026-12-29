@@ -50,6 +50,8 @@ import { useFullscreen } from '@/hooks/use-fullscreen'
 import { useTextSelection, type TextSelectionState } from '@/hooks/use-text-selection'
 import { useTutorExplain } from '@/hooks/use-tutor-explain'
 import { useStudyQuiz } from '@/hooks/use-study-quiz'
+import { useStudySummary } from '@/hooks/use-study-summary'
+import { useStudyFlashcards } from '@/hooks/use-study-flashcards'
 import { SelectionTranslatorPopover } from '@/components/reader/selection-translator-popover'
 import { StudyModeSidebar } from '@/components/study-mode-sidebar'
 import type { AudioPlayerState, PlayerMode } from '@/types/audio-player'
@@ -1507,8 +1509,10 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
   )
 
   const handleGenerateStudyQuestions = useCallback(
-    (skipCache = false) => {
-      const payload = buildReadExcerptForQuiz(selectedStudyChapterId)
+    (skipCache = false, chapterIdOverride?: string | null) => {
+      const effectiveChapterId =
+        chapterIdOverride !== undefined ? chapterIdOverride : selectedStudyChapterId
+      const payload = buildReadExcerptForQuiz(effectiveChapterId)
       void generateStudyQuiz(
         {
           readExcerpt: payload.readExcerpt,
@@ -1523,12 +1527,233 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
     [buildReadExcerptForQuiz, generateStudyQuiz, selectedStudyChapterId, studyQuestionCount]
   )
 
+  const getRecentSummaryExcerpt = useCallback(() => {
+    const MAX_SUMMARY_CHARS = 4200
+    if (words.length === 0) {
+      return {
+        excerpt: '',
+        scopeTitle: activeChapterTitle || 'Minha leitura recente',
+        estimatedReadMinutes: 1,
+      }
+    }
+
+    const currentPageNum = page * 2 + 1
+    const { chapter, section } = findActiveChapterAndSection(outlineItems, currentPageNum)
+    const currentRealChapter =
+      mapChapters.length > 0
+        ? mapChapters.find(
+            (ch) =>
+              active >= ch.wordIndex &&
+              active <= ch.endWordIndex &&
+              ch.wordIndex <= readUpToIndex
+          ) ?? null
+        : null
+
+    let sliceStart: number
+    let sliceEnd: number
+    let scopeTitle: string
+
+    if (currentRealChapter) {
+      sliceStart = Math.max(0, currentRealChapter.wordIndex)
+      sliceEnd = Math.max(sliceStart, Math.min(currentRealChapter.endWordIndex, readUpToIndex))
+      scopeTitle = currentRealChapter.title
+    } else {
+      sliceStart = Math.max(0, readUpToIndex - 700)
+      sliceEnd = readUpToIndex
+      scopeTitle = section || chapter || activeChapterTitle || 'Minha leitura recente'
+    }
+
+    const wordSlice = words.slice(sliceStart, sliceEnd + 1)
+    let excerpt = wordSlice
+      .map((w) => w.p.replace(/\s+/g, ' ').trim())
+      .filter(Boolean)
+      .join(' ')
+
+    if (!currentRealChapter && sliceStart > 0) {
+      const firstSentenceBreak = excerpt.search(/[.!?]\s+/)
+      if (firstSentenceBreak !== -1 && firstSentenceBreak < excerpt.length * 0.35) {
+        excerpt = excerpt.slice(firstSentenceBreak + 1).trim()
+      }
+    }
+
+    if (excerpt.length > MAX_SUMMARY_CHARS) {
+      excerpt = excerpt.slice(excerpt.length - MAX_SUMMARY_CHARS).trim()
+      const cleanStart = excerpt.search(/[.!?]\s+/)
+      if (cleanStart !== -1 && cleanStart < 450) {
+        excerpt = excerpt.slice(cleanStart + 1).trim()
+      }
+    }
+
+    const estimatedReadMinutes = Math.max(1, Math.round(wordSlice.length / 200))
+    return { excerpt, scopeTitle, estimatedReadMinutes }
+  }, [active, activeChapterTitle, mapChapters, outlineItems, page, readUpToIndex, words])
+
+  const getChapterSummaryExcerpt = useCallback(
+    (chapterId: string) => {
+      const MAX_SUMMARY_CHARS = 4500
+      if (words.length === 0) return null
+      const targetChapter =
+        mapChapters.find((ch) => ch.id === chapterId && ch.wordIndex <= readUpToIndex) ?? null
+      if (!targetChapter) return null
+
+      const sliceStart = Math.max(0, targetChapter.wordIndex)
+      const sliceEnd = Math.max(sliceStart, Math.min(targetChapter.endWordIndex, readUpToIndex))
+      const wordSlice = words.slice(sliceStart, sliceEnd + 1)
+
+      let excerpt = wordSlice
+        .map((w) => w.p.replace(/\s+/g, ' ').trim())
+        .filter(Boolean)
+        .join(' ')
+
+      if (excerpt.length > MAX_SUMMARY_CHARS) {
+        excerpt = excerpt.slice(0, MAX_SUMMARY_CHARS).trim()
+        const lastSentenceBreak = Math.max(
+          excerpt.lastIndexOf('. '),
+          excerpt.lastIndexOf('! '),
+          excerpt.lastIndexOf('? ')
+        )
+        if (lastSentenceBreak > 2800) {
+          excerpt = excerpt.slice(0, lastSentenceBreak + 1).trim()
+        }
+      }
+
+      const estimatedReadMinutes = Math.max(1, Math.round(wordSlice.length / 200))
+      return {
+        excerpt,
+        scopeTitle: targetChapter.title,
+        estimatedReadMinutes,
+      }
+    },
+    [mapChapters, readUpToIndex, words]
+  )
+
+  const {
+    status: studySummaryStatus,
+    summary: studySummary,
+    error: studySummaryError,
+    selectedChapterId: studySummaryChapterId,
+    setSelectedChapterId: setStudySummaryChapterId,
+    generateRecentSummary: generateStudyRecentSummary,
+    generateChapterSummary: generateStudyChapterSummary,
+    reset: resetStudySummary,
+  } = useStudySummary({
+    bookId: bookId || bookKey,
+    bookTitle: title,
+    getRecentExcerpt: getRecentSummaryExcerpt,
+    getChapterExcerpt: getChapterSummaryExcerpt,
+  })
+
+  useEffect(() => {
+    if (
+      studySummaryChapterId &&
+      !availableStudyChapters.some((ch) => ch.id === studySummaryChapterId)
+    ) {
+      setStudySummaryChapterId(null)
+    }
+  }, [availableStudyChapters, setStudySummaryChapterId, studySummaryChapterId])
+
+  const getChaptersFlashcardsExcerpt = useCallback(
+    (chapterIds: string[]) => {
+      const MAX_FLASHCARDS_CHARS = 4500
+      if (words.length === 0 || chapterIds.length === 0) return null
+
+      const selected = mapChapters.filter(
+        (ch) => chapterIds.includes(ch.id) && ch.wordIndex <= readUpToIndex
+      )
+      if (selected.length === 0) return null
+
+      const perChapterBudget = Math.max(
+        600,
+        Math.floor(MAX_FLASHCARDS_CHARS / selected.length)
+      )
+      const chunks: string[] = []
+      for (const ch of selected) {
+        const sliceStart = Math.max(0, ch.wordIndex)
+        const sliceEnd = Math.max(sliceStart, Math.min(ch.endWordIndex, readUpToIndex))
+        const text = words
+          .slice(sliceStart, sliceEnd + 1)
+          .map((w) => w.p.replace(/\s+/g, ' ').trim())
+          .filter(Boolean)
+          .join(' ')
+        if (text) {
+          chunks.push(`[${ch.title}] ${text.slice(0, perChapterBudget)}`)
+        }
+      }
+
+      const excerpt = chunks.join('\n\n').slice(0, MAX_FLASHCARDS_CHARS).trim()
+      if (!excerpt) return null
+
+      const scopeTitle =
+        selected.length === 1
+          ? selected[0].title
+          : selected.length === 2
+            ? `${selected[0].title} e ${selected[1].title}`
+            : `${selected[0].title} + ${selected.length - 1} capítulos`
+
+      return { excerpt, scopeTitle }
+    },
+    [mapChapters, readUpToIndex, words]
+  )
+
+  const {
+    status: studyFlashcardsStatus,
+    deck: studyFlashcardsDeck,
+    hasSavedDeck: studyFlashcardsHasSavedDeck,
+    error: studyFlashcardsError,
+    selectedChapterIds: studyFlashcardsChapterIds,
+    toggleChapterId: toggleStudyFlashcardsChapter,
+    setSelectedChapterIds: setStudyFlashcardsChapterIds,
+    currentCard: studyFlashcardsCurrentCard,
+    currentCardNumber: studyFlashcardsCurrentNumber,
+    totalCards: studyFlashcardsTotalCards,
+    isCompleted: studyFlashcardsIsCompleted,
+    generateRecentFlashcards: generateStudyRecentFlashcards,
+    generateChaptersFlashcards: generateStudyChaptersFlashcards,
+    reviewSavedDeck: reviewSavedStudyFlashcards,
+    markCardReviewAgain: markStudyFlashcardReviewAgain,
+    markCardKnown: markStudyFlashcardKnown,
+    restartReview: restartStudyFlashcardsReview,
+  } = useStudyFlashcards({
+    bookId: bookId || bookKey,
+    bookTitle: title,
+    getRecentExcerpt: getRecentSummaryExcerpt,
+    getChaptersExcerpt: getChaptersFlashcardsExcerpt,
+  })
+
+  useEffect(() => {
+    setStudyFlashcardsChapterIds((prev) =>
+      prev.filter((id) => availableStudyChapters.some((ch) => ch.id === id))
+    )
+  }, [availableStudyChapters, setStudyFlashcardsChapterIds])
+
+  const recentReadingContext = useMemo(() => {
+    const currentPageNum = page * 2 + 1
+    const listenedSecs = listenedSecondsRef.current > 0 ? listenedSecondsRef.current : time
+    const minutesRead =
+      listenedSecs >= 30
+        ? Math.max(1, Math.round(listenedSecs / 60))
+        : readUpToIndex > 0
+          ? Math.max(1, Math.round(readUpToIndex / 200))
+          : null
+
+    const parts = [
+      activeChapterTitle || null,
+      totalPages > 0 ? `Página ${currentPageNum}` : null,
+      minutesRead !== null ? `${minutesRead} min lidos` : null,
+    ].filter(Boolean)
+
+    return parts.length > 0 ? parts.join(' · ') : 'Leitura atual em andamento'
+  }, [activeChapterTitle, page, readUpToIndex, time, totalPages])
+
   const handleCloseStudyMode = useCallback(() => {
     setStudyModeOpen(false)
     if (studyQuizStatus === 'error') {
       resetStudyQuiz()
     }
-  }, [resetStudyQuiz, studyQuizStatus])
+    if (studySummaryStatus === 'error') {
+      resetStudySummary()
+    }
+  }, [resetStudyQuiz, resetStudySummary, studyQuizStatus, studySummaryStatus])
 
   const handleApplySelectionHighlight = useCallback(
     (sel: TextSelectionState, categoryId: BookmarkCategoryId) => {
@@ -2018,6 +2243,31 @@ export function AudiobookReader({ userName, bookId }: { userName?: string; bookI
         availableChapters={availableStudyChapters}
         selectedChapterId={selectedStudyChapterId}
         onSelectChapter={setSelectedStudyChapterId}
+        summaryStatus={studySummaryStatus}
+        summaryData={studySummary}
+        summaryError={studySummaryError}
+        summarySelectedChapterId={studySummaryChapterId}
+        onSelectSummaryChapter={setStudySummaryChapterId}
+        onGenerateRecentSummary={generateStudyRecentSummary}
+        onGenerateChapterSummary={generateStudyChapterSummary}
+        onResetSummary={resetStudySummary}
+        recentReadingContext={recentReadingContext}
+        flashcardsStatus={studyFlashcardsStatus}
+        flashcardsDeck={studyFlashcardsDeck}
+        flashcardsHasSavedDeck={studyFlashcardsHasSavedDeck}
+        flashcardsError={studyFlashcardsError}
+        flashcardsSelectedChapterIds={studyFlashcardsChapterIds}
+        onToggleFlashcardsChapter={toggleStudyFlashcardsChapter}
+        flashcardsCurrentCard={studyFlashcardsCurrentCard}
+        flashcardsCurrentNumber={studyFlashcardsCurrentNumber}
+        flashcardsTotalCards={studyFlashcardsTotalCards}
+        flashcardsIsCompleted={studyFlashcardsIsCompleted}
+        onGenerateRecentFlashcards={generateStudyRecentFlashcards}
+        onGenerateChaptersFlashcards={generateStudyChaptersFlashcards}
+        onReviewSavedFlashcards={reviewSavedStudyFlashcards}
+        onFlashcardReviewAgain={markStudyFlashcardReviewAgain}
+        onFlashcardKnown={markStudyFlashcardKnown}
+        onRestartFlashcardsReview={restartStudyFlashcardsReview}
       />
 
       {/* Refined Header */}
