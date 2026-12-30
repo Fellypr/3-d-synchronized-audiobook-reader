@@ -31,6 +31,13 @@ export function getAiProvider(): OpenAICompatibleProvider {
     name: 'auditeca-ai',
     baseURL: config.baseURL,
     apiKey: config.apiKey,
+    // Garante `stream: false` explícito em chamadas `doGenerate`, pois o gateway
+    // assume SSE (`text/event-stream`) quando o campo `stream` é omitido.
+    // Em chamadas `doStream` (`streamText`), `body.stream` já chega `true` e é preservado.
+    transformRequestBody: (body) => ({
+      ...body,
+      stream: body.stream === true,
+    }),
   })
 
   return providerSingleton
