@@ -28,6 +28,11 @@ function HeroCard({
   onOpen: (id: string) => void
 }) {
   const initials = book.name.trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join('').toLocaleUpperCase('pt-BR')
+  const [bgImageError, setBgImageError] = useState(false)
+
+  useEffect(() => {
+    setBgImageError(false)
+  }, [book.coverUrl])
 
   return (
     <section
@@ -35,50 +40,74 @@ function HeroCard({
       className="relative overflow-hidden rounded-[16px] border border-[#252d35] shadow-xl transition-colors duration-500 sm:rounded-[20px] sm:border-transparent"
       style={{ backgroundColor: book.accentColor || '#121922' }}
     >
-      {/* Dark gradient & backdrop blur overlay for crisp text contrast */}
-      <div className="pointer-events-none absolute inset-0 backdrop-blur-[7.5px] bg-gradient-to-b from-[rgba(12,12,12,0.5)] via-[rgba(16,15,15,0.5)] to-[rgba(58,58,58,0.5)]" />
+      {/* Camada 1: Capa do livro do banco de dados ampliada e desfocada (Figma 56:469 / 218:309) */}
+      {book.coverUrl && !bgImageError && (
+        <img
+          src={book.coverUrl}
+          alt=""
+          aria-hidden="true"
+          onError={() => setBgImageError(true)}
+          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.35] object-cover object-center blur-[12px] saturate-[1.08] transition-opacity duration-500"
+        />
+      )}
+
+      {/* Camada 2: Sombreamento (Figma 56:470) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[#1d1d1d]/30"
+      />
+
+      {/* Camada 3: Gradiente escuro + reforço à esquerda para contraste editorial (Figma 56:471) */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#0c0c0c]/55 via-[#100f0f]/55 to-[#3a3a3a]/50"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0b1015]/45 via-[#0b1015]/15 to-transparent"
+      />
 
       <div className="relative z-10 flex flex-col-reverse gap-7 px-6 pb-7 pt-9 sm:flex-row sm:items-center sm:justify-between sm:gap-10 sm:p-8 lg:px-11 lg:py-9">
         <div className="min-w-0 flex-1 space-y-4 sm:space-y-5">
-          <div className="flex items-center gap-2 text-xs font-normal text-[#f8f8f8] sm:font-medium sm:text-[#f4f1eb]/90">
-            <span className="size-1.5 rounded-full bg-[#f8f8f8] sm:size-2 sm:bg-[#e09f4c]" />
+          <div className="flex items-center gap-2 text-xs font-normal text-[#f8f8f8]">
+            <span className="size-[6px] shrink-0 rounded-full bg-[#e09f4c]" />
             <span>Continuando de onde parou</span>
           </div>
 
-          <h2 className="font-brand text-[28px] font-semibold leading-[36px] tracking-tight text-[#f4f1eb] sm:text-[35px] sm:leading-tight [overflow-wrap:anywhere]">
+          <h2 className="font-brand text-[28px] font-semibold leading-[36px] tracking-tight text-[#f4f1eb] sm:text-[36px] sm:leading-[1.25] lg:text-[40px] [overflow-wrap:anywhere]">
             {book.name}
           </h2>
 
           <div className="space-y-3">
-            <div className="flex flex-col items-start gap-1.5 text-xs text-[#f8f8f8] sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3 sm:text-sm sm:text-[#f4f1eb]/85">
+            <div className="flex flex-col items-start gap-1.5 text-[13px] font-medium text-[#f8f8f8] sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 sm:gap-x-3">
                 {book.currentTime > 0 && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <BookOpen className="size-3.5 text-[#e09f4c] sm:size-4" />
+                  <span className="inline-flex items-center gap-2">
+                    <BookOpen className="size-4 text-[#f8f8f8]/90" />
                     <span>{formatPosition(book.currentTime)}</span>
                   </span>
                 )}
                 {book.currentTime > 0 && book.durationSeconds && (
-                  <span className="text-[#f4f1eb]/35">·</span>
+                  <span className="text-[#f4f1eb]/25" aria-hidden="true">|</span>
                 )}
                 {book.durationSeconds && (
-                  <span className="inline-flex items-center gap-1.5">
-                    <Headphones className="size-3.5 text-[#e09f4c] sm:size-4" />
+                  <span className="inline-flex items-center gap-2">
+                    <Headphones className="size-4 text-[#f8f8f8]/90" />
                     <span>{formatDuration(book.durationSeconds)}</span>
                   </span>
                 )}
               </div>
               {book.progressPercent !== null && (
-                <span className="font-medium text-[#e09f4c] sm:font-semibold">
+                <span className="font-medium text-[#e09f4c]">
                   {book.progressPercent}% concluído
                 </span>
               )}
             </div>
 
             {book.progressPercent !== null && (
-              <div className="relative h-1 w-full overflow-hidden rounded-[2px] bg-[#252d35] sm:h-[5px] sm:max-w-md sm:rounded-full">
+              <div className="relative h-[5px] w-full overflow-hidden rounded-[3px] bg-[#252d35] sm:max-w-[475px]">
                 <div
-                  className="h-full rounded-[2px] bg-[#e09f4c] transition-all duration-500 ease-out sm:rounded-full"
+                  className="h-full rounded-[3px] bg-[#e09f4c] transition-all duration-500 ease-out"
                   style={{ width: `${Math.max(3, book.progressPercent)}%` }}
                 />
               </div>
@@ -88,9 +117,9 @@ function HeroCard({
           <div className="pt-1">
             <button
               onClick={() => onOpen(book.id)}
-              className="inline-flex h-[44px] w-full items-center justify-center gap-2.5 rounded-[10px] bg-[#e09f4c] px-5 text-[13px] font-medium text-[#0b1015] shadow-md transition-all duration-200 hover:bg-[#e09f4c]/90 hover:shadow-lg active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e09f4c] sm:h-auto sm:w-auto sm:py-3 sm:text-sm sm:font-semibold sm:text-[#060707]"
+              className="inline-flex h-[44px] w-full items-center justify-center gap-2.5 rounded-[10px] bg-[#e09f4c] px-[18px] text-[13px] font-medium text-[#060707] shadow-md transition-all duration-200 hover:bg-[#e09f4c]/90 hover:shadow-lg active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e09f4c] sm:w-auto"
             >
-              <Play className="size-[18px] sm:size-4 sm:fill-current" strokeWidth={1.75} />
+              <Play className="size-[18px]" strokeWidth={1.75} />
               <span>Continuar a leitura</span>
             </button>
           </div>
